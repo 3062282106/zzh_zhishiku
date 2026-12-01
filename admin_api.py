@@ -26,7 +26,7 @@ from feishu_source import bind_feishu
 from feishu_sync import UNTITLED, request_check, set_source_account
 from docling_parser import MAX_FILE, ParseError
 from file_ingest import SUPPORTED_SUFFIXES, jobs as file_jobs, queue as queue_file, queue_publication, retry as retry_file
-from notion_source import SourceError, bind_notion, list_sources, sync_source
+from notion_source import SourceError, list_sources, sync_source
 from psycopg.rows import dict_row
 from search import catalog_metadata, lookup
 
@@ -261,11 +261,6 @@ class OwnerRequest(BaseModel):
 class ProbeRequest(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     member: Title
-
-
-class NotionSourceRequest(BaseModel):
-    title: Title
-    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
 
 
 class FeishuSourceRequest(BaseModel):
@@ -587,14 +582,6 @@ def router(hybrid):
     def sources(library: str):
         with connect() as db:
             return list_sources(db, library)
-
-    @control.post("/libraries/{library}/sources/notion", status_code=201)
-    def add_notion_source(library: str, payload: NotionSourceRequest):
-        try:
-            with connect() as db:
-                return bind_notion(db, library, payload.url, payload.title)
-        except SourceError as error:
-            raise HTTPException(error.status, str(error)) from None
 
     @control.post("/libraries/{library}/sources/feishu", status_code=201)
     def add_feishu_source(library: str, payload: FeishuSourceRequest, identity: Annotated[dict, Depends(admin_identity)]):

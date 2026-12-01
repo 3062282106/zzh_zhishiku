@@ -17,9 +17,7 @@ const busyId = ref("");
 const newOpen = ref(false);
 const busy = ref(false);
 const editing = ref(null);
-const provider = ref("feishu");
 const feishuAuthorized = ref(null);
-const title = ref("");
 const url = ref("");
 const heading = ref("");
 const sourceRows = ref([]);
@@ -114,9 +112,7 @@ async function toggleSync(row) {
 async function saveSource() {
   if (busy.value) return;
   if (!libraryId.value) return toast("请先选择知识库。");
-  if (!editing.value && (!url.value.trim() || (provider.value === "notion" && !title.value.trim()))) {
-    return toast(provider.value === "notion" ? "请填写来源名称和原文链接。" : "请填写飞书原文链接。");
-  }
+  if (!editing.value && !url.value.trim()) return toast("请填写飞书原文链接。");
   busy.value = true;
   try {
     if (editing.value) {
@@ -129,17 +125,12 @@ async function saveSource() {
       return;
     }
     const payload = { url: url.value.trim() };
-    if (provider.value === "feishu") {
-      if (heading.value.trim()) payload.section_heading = heading.value.trim();
-    } else {
-      payload.title = title.value.trim();
-    }
-    const created = await api("/libraries/" + enc(libraryId.value) + "/sources/" + provider.value,
+    if (heading.value.trim()) payload.section_heading = heading.value.trim();
+    await api("/libraries/" + enc(libraryId.value) + "/sources/feishu",
       { method: "POST", body: payload });
     newOpen.value = false;
     await loadSources(libraryId.value);
-    if (provider.value === "feishu") toast("已添加来源，首次同步已排队。");
-    else await sync({ id: created.id, provider: provider.value, title: payload.title });
+    toast("已添加来源，首次同步已排队。");
   } catch (error) {
     fail(error);
   } finally {
@@ -149,8 +140,6 @@ async function saveSource() {
 
 function openNew() {
   editing.value = null;
-  provider.value = "feishu";
-  title.value = "";
   url.value = "";
   heading.value = "";
   newOpen.value = true;
@@ -229,7 +218,7 @@ onUnmounted(() => clearInterval(timer));
 
     <div class="card">
       <EmptyState v-if="!sourceRows.length" title="还没有在线来源"
-                  note="添加飞书云文档或 Notion 页面链接。">
+                  note="添加飞书云文档链接。">
         <button class="btn primary" @click="openNew">新增来源</button>
       </EmptyState>
 
@@ -286,37 +275,24 @@ onUnmounted(() => clearInterval(timer));
     </div>
   </div>
 
-  <Drawer v-if="newOpen" :title="editing ? '绑定飞书账号' : '新增同步来源'" :subtitle="editing?.title || library?.name || ''"
+  <Drawer v-if="newOpen" :title="editing ? '绑定飞书账号' : '新增飞书来源'" :subtitle="editing?.title || library?.name || ''"
           @close="newOpen = false">
     <div v-if="!editing" class="block">
       <div class="k">目标知识库</div>
       <div class="v">{{ library ? library.name : "未选择" }}</div>
     </div>
     <div v-if="!editing" class="field">
-      <label>来源类型</label>
-      <div class="choice">
-        <button :class="{ on: provider === 'feishu' }" @click="provider = 'feishu'"><span class="dot"></span>飞书</button>
-        <button :class="{ on: provider === 'notion' }" @click="provider = 'notion'"><span class="dot"></span>Notion</button>
-      </div>
-    </div>
-    <div v-if="!editing && provider === 'notion'" class="field">
-      <label>来源名称</label>
-      <input v-model="title" type="text" placeholder="来源名称" maxlength="160">
+      <label for="feishu-source-link">飞书原文链接</label>
+      <input id="feishu-source-link" v-model="url" type="url" maxlength="2048" placeholder="https://…feishu.cn/wiki/…">
     </div>
     <div v-if="!editing" class="field">
-      <label>原文链接</label>
-      <input v-model="url" type="url" maxlength="2048"
-             :placeholder="provider === 'feishu' ? 'https://…feishu.cn/wiki/…' : 'https://app.notion.com/p/…'">
+      <label for="feishu-source-heading">同步章节（可选）</label>
+      <input id="feishu-source-heading" v-model="heading" type="text" placeholder="留空同步整篇，或填写完整章节标题" maxlength="160">
     </div>
-    <div v-if="!editing && provider === 'feishu'" class="field">
-      <label>同步章节（可选）</label>
-      <input v-model="heading" type="text" placeholder="留空同步整篇，或填写完整章节标题" maxlength="160">
-    </div>
-    <p v-if="provider === 'feishu'" class="note">用当前飞书账号自动同步，文档会发布给目标库成员。</p>
-    <div v-else class="note">同步生成草稿，发布后可检索。</div>
+    <p class="note">用当前飞书账号自动同步，文档会发布给目标库成员。</p>
     <template #footer>
       <button class="btn" @click="newOpen = false">取消</button>
-      <button v-if="provider === 'feishu' && feishuAuthorized !== true" class="btn primary" :disabled="busy" @click="authorizeFeishu">授权飞书</button>
+      <button v-if="feishuAuthorized !== true" class="btn primary" :disabled="busy" @click="authorizeFeishu">授权飞书</button>
       <button v-else class="btn primary" :disabled="busy" @click="saveSource">{{ editing ? "保存并同步" : "添加并同步" }}</button>
     </template>
   </Drawer>

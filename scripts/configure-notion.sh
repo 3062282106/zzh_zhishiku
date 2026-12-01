@@ -52,7 +52,7 @@ from uuid import UUID
 
 from notion_source import notion_page_id
 
-page, library, title = sys.argv[1:]
+page, library, _ = sys.argv[1:]
 canonical = "https://app.notion.com/p/" + UUID(notion_page_id(page)).hex
 config = Path("/etc/knowledge-kb/api.env").read_text(encoding="utf-8")
 token = next(line.split("=", 1)[1] for line in config.splitlines() if line.startswith("KB_ADMIN_TOKEN="))
@@ -67,11 +67,11 @@ def call(path, method="GET", data=None):
 
 known = call("/libraries")
 if not any(item["id"] == library for item in known):
-    sys.exit("Notion 授权已验证，但找不到指定的目标知识库。请在后台中手动添加来源。")
+    sys.exit("Notion 授权已验证，但找不到指定的目标知识库。")
 path = "/libraries/" + library + "/sources"
 source = next((row for row in call(path) if row["source_url"] == canonical), None)
 if source is None:
-    source = call(path + "/notion", "POST", {"title": title, "url": canonical})
+    sys.exit("此知识库没有绑定该 Notion 来源。新增来源仅支持飞书。")
 outcome = call("/sources/" + source["id"] + "/sync", "POST")
 print("PASS：已生成 Notion 草稿。" if outcome["changed"] else "PASS：Notion 内容未变化，已复用现有版本。")
 PY

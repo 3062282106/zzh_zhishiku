@@ -98,12 +98,6 @@ def list_sources(db, library):
         """, (library,)).fetchall()
 
 
-def bind_notion(db, library, link, title):
-    page = notion_page_id(link)
-    url = "https://app.notion.com/p/" + UUID(page).hex
-    return bind_source(db, library, "notion", page, url, title)
-
-
 def bind_source(db, library, provider, external_id, url, title, heading=None, *, user_imported=False):
     identifier, document = uuid4(), str(uuid4())
     with db.transaction():
