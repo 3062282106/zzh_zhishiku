@@ -8,7 +8,7 @@ import os
 from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -44,6 +44,7 @@ class OAuthRequest:
     verifier: str
     redirect: str
     offline: bool = False
+    source_library: str | None = None
 
 
 class ExpiringCache:
@@ -185,7 +186,9 @@ def oauth_settings():
     return app, secret, redirect
 
 
-def console_path(actor):
+def console_path(actor, source_library=None):
+    if source_library is not None and actor.role == "admin":
+        return "/admin/sources/" + quote(source_library, safe="")
     return "/admin/query" if actor.role == "member" else "/admin/operations/members"
 
 
@@ -194,17 +197,28 @@ def console_origin(redirect):
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def begin_oauth(db, token, state, *, offline=True):
+def oauth_allowed(db, actor, source_library):
+    if source_library is None:
+        return upload_enabled(db, actor)
+    return actor.role == "admin" and db.execute("""
+        SELECT 1 FROM admin_upload_grant g JOIN knowledge_base k ON k.id=g.library
+        WHERE g.admin_id=%s AND g.library=%s AND k.owner_member_id IS NULL
+    """, (actor.id, source_library)).fetchone() is not None
+
+
+def begin_oauth(db, token, state, *, offline=True, source_library=None):
     actor = web_importer(db, token)
-    if not upload_enabled(db, actor):
-        raise SourceError("你的账号尚未开通上传权限。", 403)
+    if not oauth_allowed(db, actor, source_library):
+        message = ("请在「成员与权限」开通目标库的管理员入库权限。" if source_library is not None
+                   else "你的账号尚未开通上传权限。")
+        raise SourceError(message, 403)
     if not actor.email:
         raise SourceError("请先在知识库后台绑定你的企业邮箱。", 409)
     app, _, redirect = oauth_settings()
     token_cipher()
     verifier = token_urlsafe(48)
     challenge = urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=")
-    oauth_requests.put(state, OAuthRequest(actor, token, verifier, redirect, offline), 300)
+    oauth_requests.put(state, OAuthRequest(actor, token, verifier, redirect, offline, source_library), 300)
     scope = SCOPES + " offline_access" if offline else SCOPES
     query = urlencode({"client_id": app, "response_type": "code", "redirect_uri": redirect, "scope": scope, "state": state,
                        "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "consent"})
@@ -231,7 +245,7 @@ def oauth_call(step, path, **options):
 
 
 def complete_oauth(db, pending, code):
-    if web_importer(db, pending.web_token) != pending.actor or not upload_enabled(db, pending.actor):
+    if web_importer(db, pending.web_token) != pending.actor or not oauth_allowed(db, pending.actor, pending.source_library):
         raise OAuthFailure("session")
     app, secret, redirect = oauth_settings()
     if redirect != pending.redirect:
@@ -255,7 +269,7 @@ def complete_oauth(db, pending, code):
         raise OAuthFailure("email_missing")
     if email != pending.actor.email:
         raise OAuthFailure("mismatch")
-    if web_importer(db, pending.web_token) != pending.actor or not upload_enabled(db, pending.actor):
+    if web_importer(db, pending.web_token) != pending.actor or not oauth_allowed(db, pending.actor, pending.source_library):
         raise OAuthFailure("session")
     refresh, refresh_lifetime = refresh_grant(data)
     save_user_token(db, pending.actor, app, access_token, expires_in - 30,

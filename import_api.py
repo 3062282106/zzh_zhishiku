@@ -13,7 +13,7 @@ from typing import Annotated
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, StringConstraints
 
@@ -34,6 +34,7 @@ from notion_source import SourceError
 Session = Annotated[str, Depends(reader_identity)]
 Admin = Annotated[dict, Depends(admin_identity)]
 FLOW_COOKIE = "kb_feishu_flow"
+SourceLibrary = Annotated[str | None, Query(min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_-]+$")]
 OAUTH_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 LINK = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
 
@@ -256,11 +257,11 @@ def router(hybrid):
                             path=CALLBACK, max_age=300)
 
     @routes.post("/v1/knowledge/feishu/authorize")
-    def authorize_feishu(token: Session, response: Response, offline: bool = True):
+    def authorize_feishu(token: Session, response: Response, offline: bool = True, source_library: SourceLibrary = None):
         try:
             state = token_urlsafe(32)
             with connect() as db:
-                url = begin_oauth(db, token, state, offline=offline)
+                url = begin_oauth(db, token, state, offline=offline, source_library=source_library)
         except SourceError as error:
             raise translate(error) from None
         response.headers.update(OAUTH_HEADERS)
@@ -286,7 +287,7 @@ def router(hybrid):
                 with connect() as db:
                     if web_importer(db, pending.web_token) != pending.actor:
                         raise SourceError("飞书授权身份已变更。", 401)
-                    url = begin_oauth(db, pending.web_token, next_state, offline=False)
+                    url = begin_oauth(db, pending.web_token, next_state, offline=False, source_library=pending.source_library)
                 response = RedirectResponse(url, status_code=303, headers=OAUTH_HEADERS)
                 set_flow_cookie(response, next_state)
                 return response
@@ -305,7 +306,7 @@ def router(hybrid):
                 result = "session" if error.status == 401 else "failed"
                 logging.getLogger(__name__).warning("Feishu OAuth callback failed (status=%s): %s", error.status, error)
         query["feishu"] = result
-        response = RedirectResponse(console_path(pending.actor) + "?" + urlencode(query), status_code=303,
+        response = RedirectResponse(console_path(pending.actor, pending.source_library) + "?" + urlencode(query), status_code=303,
                                     headers=OAUTH_HEADERS)
         response.delete_cookie(FLOW_COOKIE, path=CALLBACK, secure=True, httponly=True, samesite="lax")
         return response

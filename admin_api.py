@@ -23,7 +23,7 @@ from admin import (ManagementError, WebLoginError, access_contact_url, activate,
                    set_access_contact_url, set_availability, set_member_grants, set_member_state, set_owner, task_feed,
                    versions)
 from feishu_source import bind_feishu, fetch_feishu_section
-from feishu_sync import request_check
+from feishu_sync import UNTITLED, request_check, set_source_identity
 from docling_parser import MAX_FILE, ParseError
 from file_ingest import SUPPORTED_SUFFIXES, jobs as file_jobs, queue as queue_file, queue_publication, retry as retry_file
 from notion_source import SourceError, bind_notion, list_sources, sync_source
@@ -268,12 +268,19 @@ class NotionSourceRequest(BaseModel):
     url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
 
 
-class FeishuSourceRequest(NotionSourceRequest):
+class FeishuSourceRequest(BaseModel):
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+    title: Title | None = None
     section_heading: Title | None = None
+    sync_identity: Literal["account", "application"] = "application"
 
 
 class SourceSyncRequest(BaseModel):
     enabled: bool
+
+
+class FeishuIdentityRequest(BaseModel):
+    sync_identity: Literal["account", "application"]
 
 
 def router(hybrid):
@@ -590,11 +597,14 @@ def router(hybrid):
             raise HTTPException(error.status, str(error)) from None
 
     @control.post("/libraries/{library}/sources/feishu", status_code=201)
-    def add_feishu_source(library: str, payload: FeishuSourceRequest):
+    def add_feishu_source(library: str, payload: FeishuSourceRequest, identity: Annotated[dict, Depends(admin_identity)]):
         try:
             with connect() as db, db.transaction():
-                source = bind_feishu(db, library, payload.url, payload.title, payload.section_heading)
-                request_check(db, source["id"], enabled=True)
+                source = bind_feishu(db, library, payload.url, payload.title or UNTITLED, payload.section_heading)
+                if payload.sync_identity == "account":
+                    set_source_identity(db, source["id"], identity, "account")
+                else:
+                    request_check(db, source["id"], enabled=True)
                 return source
         except SourceError as error:
             raise HTTPException(error.status, str(error)) from None
@@ -617,6 +627,15 @@ def router(hybrid):
         try:
             with connect() as db:
                 return request_check(db, identifier, enabled=payload.enabled)
+        except SourceError as error:
+            raise HTTPException(error.status, str(error)) from None
+
+    @control.put("/sources/{identifier}/feishu-identity")
+    def configure_feishu_identity(identifier: UUID, payload: FeishuIdentityRequest,
+                                  identity: Annotated[dict, Depends(admin_identity)]):
+        try:
+            with connect() as db:
+                return set_source_identity(db, identifier, identity, payload.sync_identity)
         except SourceError as error:
             raise HTTPException(error.status, str(error)) from None
 

@@ -24,6 +24,7 @@ SOURCE = """
     JOIN knowledge_base k ON k.id=s.library
     WHERE s.id=%s AND s.provider='feishu'
 """
+UNTITLED = "飞书云文档"
 
 
 def request_check(db, source_id, *, enabled=None):
@@ -52,28 +53,60 @@ def eligible(source):
     return enabled and (not source["current_version"] or source["published"])
 
 
+def admin_source_actor(db, admin_id, library, *, lock=False):
+    row = db.execute("""
+        SELECT a.id, COALESCE(a.email, CASE WHEN position('@' in a.username)>0 THEN a.username END)
+        FROM admin_account a
+        WHERE a.id=%s AND a.enabled AND EXISTS (
+            SELECT 1 FROM admin_upload_grant g WHERE g.admin_id=a.id AND g.library=%s
+        )
+    """ + (" FOR UPDATE OF a" if lock else ""), (admin_id, library)).fetchone()
+    if not row or not row[1]:
+        raise SourceError("请在「成员与权限」为此管理员绑定飞书邮箱，并开通目标库的入库权限。", 403)
+    return Importer("admin", row[0], row[1].strip().lower())
+
+
+def set_source_identity(db, source_id, identity, mode):
+    """Select the reading identity without replacing the bound document or its versions."""
+    with db.transaction():
+        source = source_row(db, source_id)
+        if not source or source["owner_member_id"]:
+            raise SourceError("找不到企业知识库的飞书来源。", 404)
+        actor_id = None
+        if mode == "account":
+            if identity["role"] != "admin":
+                raise SourceError("请使用管理员账号登录。", 403)
+            actor = admin_source_actor(db, identity["id"], source["library"], lock=True)
+            if not authorization_status(db, actor)["authorized"]:
+                raise SourceError("请先在此页面完成「授权飞书」。", 409)
+            actor_id = actor.id
+        # Pin the resolved document across credential changes. Discard any unpublished
+        # snapshot staged under the previous identity and fetch it again under the new one.
+        changed = db.execute("""
+            UPDATE managed_source SET user_imported=%s, requested_by=%s, feishu_revision=NULL,
+                last_digest=CASE WHEN sync_pending_version IS NOT NULL THEN NULL ELSE last_digest END,
+                sync_pending_version=NULL, last_error=NULL, auto_sync=true, sync_requested=true,
+                sync_next_at=statement_timestamp()
+            WHERE id=%s AND provider='feishu' RETURNING id
+        """, (mode == "account", actor_id, source_id)).fetchone()
+        if not changed:
+            raise SourceError("找不到企业知识库的飞书来源。", 404)
+    return {"status": "queued", "sync_identity": mode}
+
+
 def source_actor(db, source, *, lock=False):
     if not source["user_imported"]:
         return None
     owner = source["owner_member_id"]
-    if owner:
-        role = "member"
-        row = db.execute("""
-            SELECT id, email FROM member_account
-            WHERE id=%s AND enabled AND personal_upload
-        """ + (" FOR UPDATE" if lock else ""), (owner,)).fetchone()
-    else:
-        role = "admin"
-        row = db.execute("""
-            SELECT a.id, COALESCE(a.email, CASE WHEN position('@' in a.username)>0 THEN a.username END)
-            FROM admin_account a
-            WHERE a.id=%s AND a.enabled AND EXISTS (
-                SELECT 1 FROM admin_upload_grant g WHERE g.admin_id=a.id AND g.library=%s
-            )
-        """ + (" FOR UPDATE OF a" if lock else ""), (source["requested_by"], source["library"])).fetchone()
+    if not owner:
+        return admin_source_actor(db, source["requested_by"], source["library"], lock=lock)
+    row = db.execute("""
+        SELECT id, email FROM member_account
+        WHERE id=%s AND enabled AND personal_upload
+    """ + (" FOR UPDATE" if lock else ""), (owner,)).fetchone()
     if not row or not row[1]:
         raise SourceError("导入人的知识库权限已变更，请由有权账号重新导入。", 403)
-    return Importer(role, row[0], row[1].strip().lower())
+    return Importer("member", row[0], row[1].strip().lower())
 
 
 def ensure_actor(db, source, expected):
@@ -85,7 +118,8 @@ def ensure_actor(db, source, expected):
 
 def same_source(current, previous):
     return eligible(current) and all(current[key] == previous[key] for key in (
-        "last_version_id", "checked_at", "requested_by", "source_url", "section_heading", "auto_sync",
+        "last_version_id", "checked_at", "user_imported", "requested_by", "source_url", "section_heading", "auto_sync",
+        "sync_next_at",
     ))
 
 
@@ -106,7 +140,7 @@ def sync_source(db, source_id, hybrid, application_token=credential):
         if expected_token and expected_token != token:
             raise SourceError("此链接指向的飞书文档已变化，请重新绑定来源。", 409)
         changed_revision = (token, revision) != (checkpoint["feishu_doc_token"], checkpoint["feishu_revision"])
-        changed_title = checkpoint["user_imported"] and title != checkpoint["title"]
+        changed_title = (checkpoint["user_imported"] or checkpoint["title"] == UNTITLED) and title != checkpoint["title"]
         snapshot = None
         if changed_revision or changed_title:
             blocks = list_blocks(token, revision, access)
@@ -119,7 +153,7 @@ def sync_source(db, source_id, hybrid, application_token=credential):
                 return
             pending = source["sync_pending_version"]
             if snapshot is not None:
-                if source["user_imported"] and source["title"] != title:
+                if changed_title:
                     source.update(title=title, last_digest=None)
                 result = stage_source_snapshot(db, source, *snapshot)
                 if result["changed"]:
@@ -157,11 +191,20 @@ def sync_source(db, source_id, hybrid, application_token=credential):
                 WHERE id=%s
             """, (pending, CHECK_INTERVAL, source_id))
     except ManagementError as error:
+        message = str(error)
+        if getattr(error, "provider_code", None) in (131006, 1770032):
+            if checkpoint["user_imported"]:
+                message = "当前绑定的飞书账号没有原文阅读权限。"
+            else:
+                message = "飞书应用没有原文阅读权限。可在「读取权限」中使用自己的飞书账号。"
         db.execute("""
             UPDATE managed_source SET sync_requested=false,
                 sync_next_at=statement_timestamp() + %s::interval, last_error=%s, checked_at=statement_timestamp()
             WHERE id=%s AND checked_at IS NOT DISTINCT FROM %s AND auto_sync IS NOT DISTINCT FROM %s
-        """, (RETRY_INTERVAL, str(error), source_id, checkpoint["checked_at"], checkpoint["auto_sync"]))
+              AND sync_next_at IS NOT DISTINCT FROM %s AND user_imported=%s
+              AND requested_by IS NOT DISTINCT FROM %s
+        """, (RETRY_INTERVAL, message, source_id, checkpoint["checked_at"], checkpoint["auto_sync"],
+              checkpoint["sync_next_at"], checkpoint["user_imported"], checkpoint["requested_by"]))
 
 
 def check_due(db, hybrid):

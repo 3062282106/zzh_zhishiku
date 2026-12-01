@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import PageHead from "../components/PageHead.vue";
 import EmptyState from "../components/EmptyState.vue";
 import Drawer from "../components/Drawer.vue";
-import { api, enc } from "../api";
+import { api, enc, feishuError, knowledgeApi } from "../api";
 import { store, loadDocs, loadTasks, libraryById, defaultLibrary } from "../store";
 import { SOURCE, fmtTime } from "../format";
 import { toast, fail } from "../toast";
@@ -16,15 +16,20 @@ const q = ref("");
 const busyId = ref("");
 const newOpen = ref(false);
 const busy = ref(false);
+const editing = ref(null);
 const provider = ref("feishu");
+const syncIdentity = ref("account");
+const feishuAuthorized = ref(null);
 const title = ref("");
 const url = ref("");
 const heading = ref("");
 const sourceRows = ref([]);
+const DRAFT_KEY = "kb.feishu.source-draft";
 let timer;
 
 const libraryId = computed(() => route.params.libraryId || "");
 const library = computed(() => libraryById(libraryId.value));
+const usesAccount = computed(() => provider.value === "feishu" && syncIdentity.value === "account");
 const rows = computed(() => {
   const needle = q.value.trim().toLowerCase();
   return sourceRows.value.filter((row) => !needle || row.title.toLowerCase().includes(needle));
@@ -74,7 +79,7 @@ async function sync(row) {
     const result = await api("/sources/" + enc(row.id) + "/sync", { method: "POST" });
     if (result.status === "queued") {
       await loadSources(libraryId.value);
-      toast("检查已排队。");
+      toast("同步已排队。");
       return;
     }
     await Promise.all([loadSources(libraryId.value), loadDocs(libraryId.value), loadTasks()]);
@@ -107,14 +112,30 @@ async function toggleSync(row) {
   }
 }
 
-async function create() {
+async function saveSource() {
   if (busy.value) return;
   if (!libraryId.value) return toast("请先选择知识库。");
-  if (!title.value.trim() || !url.value.trim()) return toast("请填写来源名称和原文链接。");
+  if (!editing.value && (!url.value.trim() || (provider.value === "notion" && !title.value.trim()))) {
+    return toast(provider.value === "notion" ? "请填写来源名称和原文链接。" : "请填写飞书原文链接。");
+  }
   busy.value = true;
   try {
-    const payload = { title: title.value.trim(), url: url.value.trim() };
-    if (provider.value === "feishu" && heading.value.trim()) payload.section_heading = heading.value.trim();
+    if (editing.value) {
+      await api("/sources/" + enc(editing.value.id) + "/feishu-identity", {
+        method: "PUT", body: { sync_identity: syncIdentity.value },
+      });
+      newOpen.value = false;
+      await loadSources(libraryId.value);
+      toast("已切换读取权限，同步已排队。");
+      return;
+    }
+    const payload = { url: url.value.trim() };
+    if (provider.value === "feishu") {
+      payload.sync_identity = syncIdentity.value;
+      if (heading.value.trim()) payload.section_heading = heading.value.trim();
+    } else {
+      payload.title = title.value.trim();
+    }
     const created = await api("/libraries/" + enc(libraryId.value) + "/sources/" + provider.value,
       { method: "POST", body: payload });
     newOpen.value = false;
@@ -129,14 +150,69 @@ async function create() {
 }
 
 function openNew() {
+  editing.value = null;
   provider.value = "feishu";
+  syncIdentity.value = "account";
   title.value = "";
   url.value = "";
   heading.value = "";
   newOpen.value = true;
+  loadFeishuStatus();
+}
+
+function editIdentity(row) {
+  openNew();
+  editing.value = { id: row.id, title: row.title };
+}
+
+async function loadFeishuStatus() {
+  try {
+    const status = await knowledgeApi("/feishu/status");
+    feishuAuthorized.value = status.authorized;
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function authorizeFeishu() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    const result = await knowledgeApi("/feishu/authorize?source_library=" + enc(libraryId.value), { method: "POST" });
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+        library: libraryId.value, editing: editing.value, url: url.value, heading: heading.value,
+      }));
+    } catch {
+      // The returned page is still usable if session storage is disabled.
+    }
+    window.location.assign(result.url);
+  } catch (error) {
+    fail(error);
+    busy.value = false;
+  }
 }
 
 onMounted(() => {
+  const { feishu, feishu_code: code, ...query } = route.query;
+  if (feishu) {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+      sessionStorage.removeItem(DRAFT_KEY);
+      if (draft?.library === libraryId.value) {
+        editing.value = draft.editing;
+        url.value = draft.url;
+        heading.value = draft.heading;
+        newOpen.value = true;
+        loadFeishuStatus();
+      }
+    } catch {
+      // An invalid draft does not affect the authorization.
+    }
+    if (feishu === "ok") toast("飞书已授权。");
+    else fail(feishuError(feishu, code));
+    router.replace({ query });
+  }
   timer = setInterval(() => {
     if (!document.hidden && libraryId.value && !busyId.value) loadSources(libraryId.value).catch(() => {});
   }, 10000);
@@ -171,7 +247,7 @@ onUnmounted(() => clearInterval(timer));
             <col style="width:26%"><col style="width:26%">
           </colgroup>
           <thead>
-            <tr><th>来源名称</th><th>最近检查</th><th>状态</th><th></th></tr>
+            <tr><th>来源名称</th><th>上次同步尝试</th><th>状态</th><th></th></tr>
           </thead>
           <tbody>
             <tr v-for="row in rows" :key="row.id" :class="{ tall: !!row.last_error }" @click="openSourceDoc(row)">
@@ -179,12 +255,12 @@ onUnmounted(() => clearInterval(timer));
                 <div class="t-main">{{ row.title }}</div>
                 <div class="t-sub">
                   {{ SOURCE[row.provider] || row.provider }}{{ row.section_heading ? " · " + row.section_heading : "" }}
-                  <template v-if="row.auto_sync"> · 每 15 分钟</template>
+                  <template v-if="row.provider === 'feishu'"> · {{ row.user_imported ? "飞书账号" : "飞书应用" }}</template>
                 </div>
               </td>
               <td class="muted">{{ row.checked_at ? fmtTime(row.checked_at) : "尚未同步" }}</td>
               <td>
-                <span v-if="row.sync_requested" class="pill queued">{{ row.indexing ? "构建索引中" : "待检查" }}</span>
+                <span v-if="row.sync_requested" class="pill queued">{{ row.indexing ? "构建索引中" : "同步排队" }}</span>
                 <div v-else-if="row.last_error" class="source-error">
                   <span class="pill failed">同步失败</span>
                   <span>{{ row.last_error }}</span>
@@ -195,9 +271,9 @@ onUnmounted(() => clearInterval(timer));
               </td>
               <td class="right" @click.stop>
                 <div class="source-actions">
-                  <button class="btn sm" :disabled="busyId === row.id || row.sync_requested" @click="sync(row)">
-                    {{ row.provider === "feishu" ? "立即检查" : "立即同步" }}
-                  </button>
+                  <button class="btn sm" :disabled="busyId === row.id || row.sync_requested" @click="sync(row)">立即同步</button>
+                  <button v-if="row.provider === 'feishu'" class="btn ghost sm" :disabled="busyId === row.id"
+                          @click="editIdentity(row)">读取权限</button>
                   <button v-if="row.provider === 'feishu'" class="btn ghost sm" :disabled="busyId === row.id" @click="toggleSync(row)">
                     {{ row.auto_sync ? "暂停" : "开启自动同步" }}
                   </button>
@@ -211,36 +287,46 @@ onUnmounted(() => clearInterval(timer));
     </div>
   </div>
 
-  <Drawer v-if="newOpen" title="新增同步来源" :subtitle="library ? library.name : ''" @close="newOpen = false">
-    <div class="block">
+  <Drawer v-if="newOpen" :title="editing ? '读取权限' : '新增同步来源'" :subtitle="editing?.title || library?.name || ''"
+          @close="newOpen = false">
+    <div v-if="!editing" class="block">
       <div class="k">目标知识库</div>
       <div class="v">{{ library ? library.name : "未选择" }}</div>
     </div>
-    <div class="field">
+    <div v-if="!editing" class="field">
       <label>来源类型</label>
       <div class="choice">
         <button :class="{ on: provider === 'feishu' }" @click="provider = 'feishu'"><span class="dot"></span>飞书</button>
         <button :class="{ on: provider === 'notion' }" @click="provider = 'notion'"><span class="dot"></span>Notion</button>
       </div>
     </div>
-    <div class="field">
+    <div v-if="!editing && provider === 'notion'" class="field">
       <label>来源名称</label>
       <input v-model="title" type="text" placeholder="来源名称" maxlength="160">
     </div>
-    <div class="field">
+    <div v-if="!editing" class="field">
       <label>原文链接</label>
       <input v-model="url" type="url" maxlength="2048"
              :placeholder="provider === 'feishu' ? 'https://…feishu.cn/wiki/…' : 'https://app.notion.com/p/…'">
     </div>
-    <div v-if="provider === 'feishu'" class="field">
+    <div v-if="!editing && provider === 'feishu'" class="field">
       <label>同步章节（可选）</label>
       <input v-model="heading" type="text" placeholder="留空同步整篇，或填写完整章节标题" maxlength="160">
     </div>
-    <div v-if="provider === 'feishu'" class="note">飞书应用需能读取此文档。检查到改动后自动更新。</div>
+    <div v-if="provider === 'feishu'" class="field">
+      <label for="source-sync-identity">读取方式</label>
+      <select id="source-sync-identity" v-model="syncIdentity">
+        <option value="account">使用我的飞书权限</option>
+        <option value="application">使用飞书应用权限</option>
+      </select>
+      <p v-if="usesAccount" class="note">用当前账号读取和自动同步，文档会发布给目标库的成员。</p>
+      <p v-else class="note">请先把飞书应用添加到原文并授予阅读权限。</p>
+    </div>
     <div v-else class="note">同步生成草稿，发布后可检索。</div>
     <template #footer>
       <button class="btn" @click="newOpen = false">取消</button>
-      <button class="btn primary" :disabled="busy" @click="create">添加并同步</button>
+      <button v-if="usesAccount && feishuAuthorized !== true" class="btn primary" :disabled="busy" @click="authorizeFeishu">授权飞书</button>
+      <button v-else class="btn primary" :disabled="busy" @click="saveSource">{{ editing ? "保存并同步" : "添加并同步" }}</button>
     </template>
   </Drawer>
 </template>
