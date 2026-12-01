@@ -142,7 +142,7 @@ def stage_source_snapshot(db, source, markdown, line_blocks):
     return {"changed": changed, "version_id": version, "document_id": source["document_id"]}
 
 
-def sync_source(db, identifier, fetch_feishu):
+def sync_source(db, identifier):
     with db.transaction(), db.cursor(row_factory=dict_row) as cur:
         source = cur.execute("""
             SELECT * FROM managed_source WHERE id=%s FOR UPDATE
@@ -155,8 +155,6 @@ def sync_source(db, identifier, fetch_feishu):
             provider = source["provider"]
             if provider == "notion":
                 markdown, line_blocks = fetch_notion_markdown(source["external_id"]), {}
-            elif provider == "feishu":
-                markdown, line_blocks = fetch_feishu(source["source_url"], source["section_heading"])
             else:
                 raise SourceError("暂不支持此来源类型。", 422)
             result = stage_source_snapshot(db, source, markdown, line_blocks)

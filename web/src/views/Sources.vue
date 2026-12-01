@@ -18,7 +18,6 @@ const newOpen = ref(false);
 const busy = ref(false);
 const editing = ref(null);
 const provider = ref("feishu");
-const syncIdentity = ref("account");
 const feishuAuthorized = ref(null);
 const title = ref("");
 const url = ref("");
@@ -29,7 +28,7 @@ let timer;
 
 const libraryId = computed(() => route.params.libraryId || "");
 const library = computed(() => libraryById(libraryId.value));
-const usesAccount = computed(() => provider.value === "feishu" && syncIdentity.value === "account");
+const needsAccount = (row) => row.provider === "feishu" && !row.user_imported;
 const rows = computed(() => {
   const needle = q.value.trim().toLowerCase();
   return sourceRows.value.filter((row) => !needle || row.title.toLowerCase().includes(needle));
@@ -122,16 +121,15 @@ async function saveSource() {
   try {
     if (editing.value) {
       await api("/sources/" + enc(editing.value.id) + "/feishu-identity", {
-        method: "PUT", body: { sync_identity: syncIdentity.value },
+        method: "PUT", body: { sync_identity: "account" },
       });
       newOpen.value = false;
       await loadSources(libraryId.value);
-      toast("已切换读取权限，同步已排队。");
+      toast("已绑定飞书账号，同步已排队。");
       return;
     }
     const payload = { url: url.value.trim() };
     if (provider.value === "feishu") {
-      payload.sync_identity = syncIdentity.value;
       if (heading.value.trim()) payload.section_heading = heading.value.trim();
     } else {
       payload.title = title.value.trim();
@@ -152,7 +150,6 @@ async function saveSource() {
 function openNew() {
   editing.value = null;
   provider.value = "feishu";
-  syncIdentity.value = "account";
   title.value = "";
   url.value = "";
   heading.value = "";
@@ -255,12 +252,12 @@ onUnmounted(() => clearInterval(timer));
                 <div class="t-main">{{ row.title }}</div>
                 <div class="t-sub">
                   {{ SOURCE[row.provider] || row.provider }}{{ row.section_heading ? " · " + row.section_heading : "" }}
-                  <template v-if="row.provider === 'feishu'"> · {{ row.user_imported ? "飞书账号" : "飞书应用" }}</template>
                 </div>
               </td>
               <td class="muted">{{ row.checked_at ? fmtTime(row.checked_at) : "尚未同步" }}</td>
               <td>
-                <span v-if="row.sync_requested" class="pill queued">{{ row.indexing ? "构建索引中" : "同步排队" }}</span>
+                <span v-if="needsAccount(row)" class="pill draft">待绑定飞书账号</span>
+                <span v-else-if="row.sync_requested" class="pill queued">{{ row.indexing ? "构建索引中" : "同步排队" }}</span>
                 <div v-else-if="row.last_error" class="source-error">
                   <span class="pill failed">同步失败</span>
                   <span>{{ row.last_error }}</span>
@@ -271,10 +268,12 @@ onUnmounted(() => clearInterval(timer));
               </td>
               <td class="right" @click.stop>
                 <div class="source-actions">
-                  <button class="btn sm" :disabled="busyId === row.id || row.sync_requested" @click="sync(row)">立即同步</button>
+                  <button v-if="!needsAccount(row)" class="btn sm" :disabled="busyId === row.id || row.sync_requested"
+                          @click="sync(row)">立即同步</button>
                   <button v-if="row.provider === 'feishu'" class="btn ghost sm" :disabled="busyId === row.id"
-                          @click="editIdentity(row)">读取权限</button>
-                  <button v-if="row.provider === 'feishu'" class="btn ghost sm" :disabled="busyId === row.id" @click="toggleSync(row)">
+                          @click="editIdentity(row)">{{ needsAccount(row) ? "绑定飞书账号" : "更换读取账号" }}</button>
+                  <button v-if="row.provider === 'feishu' && !needsAccount(row)" class="btn ghost sm"
+                          :disabled="busyId === row.id" @click="toggleSync(row)">
                     {{ row.auto_sync ? "暂停" : "开启自动同步" }}
                   </button>
                 </div>
@@ -287,7 +286,7 @@ onUnmounted(() => clearInterval(timer));
     </div>
   </div>
 
-  <Drawer v-if="newOpen" :title="editing ? '读取权限' : '新增同步来源'" :subtitle="editing?.title || library?.name || ''"
+  <Drawer v-if="newOpen" :title="editing ? '绑定飞书账号' : '新增同步来源'" :subtitle="editing?.title || library?.name || ''"
           @close="newOpen = false">
     <div v-if="!editing" class="block">
       <div class="k">目标知识库</div>
@@ -313,19 +312,11 @@ onUnmounted(() => clearInterval(timer));
       <label>同步章节（可选）</label>
       <input v-model="heading" type="text" placeholder="留空同步整篇，或填写完整章节标题" maxlength="160">
     </div>
-    <div v-if="provider === 'feishu'" class="field">
-      <label for="source-sync-identity">读取方式</label>
-      <select id="source-sync-identity" v-model="syncIdentity">
-        <option value="account">使用我的飞书权限</option>
-        <option value="application">使用飞书应用权限</option>
-      </select>
-      <p v-if="usesAccount" class="note">用当前账号读取和自动同步，文档会发布给目标库的成员。</p>
-      <p v-else class="note">请先把飞书应用添加到原文并授予阅读权限。</p>
-    </div>
+    <p v-if="provider === 'feishu'" class="note">用当前飞书账号自动同步，文档会发布给目标库成员。</p>
     <div v-else class="note">同步生成草稿，发布后可检索。</div>
     <template #footer>
       <button class="btn" @click="newOpen = false">取消</button>
-      <button v-if="usesAccount && feishuAuthorized !== true" class="btn primary" :disabled="busy" @click="authorizeFeishu">授权飞书</button>
+      <button v-if="provider === 'feishu' && feishuAuthorized !== true" class="btn primary" :disabled="busy" @click="authorizeFeishu">授权飞书</button>
       <button v-else class="btn primary" :disabled="busy" @click="saveSource">{{ editing ? "保存并同步" : "添加并同步" }}</button>
     </template>
   </Drawer>

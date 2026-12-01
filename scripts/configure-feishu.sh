@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$(id -u)" != 0 || $# != 2 ]]; then
-  echo '用法：以 root 运行 bash configure-feishu.sh <飞书文档链接> <完整章节标题>' >&2
+if [[ "$(id -u)" != 0 || $# != 0 ]]; then
+  echo '用法：以 root 运行 bash configure-feishu.sh' >&2
   exit 1
 fi
 cd /opt/knowledge-kb
-.venv/bin/python - "$@" <<'PY'
+.venv/bin/python - <<'PY'
 import getpass
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ import re
 import sys
 import tempfile
 
-from feishu_source import SourceError, fetch_feishu_section
+from feishu_source import SourceError, credential
 
 values = {}
 for name, label in (("KB_FEISHU_APP_ID", "飞书 App ID"), ("KB_FEISHU_APP_SECRET", "飞书 App Secret")):
@@ -23,9 +23,7 @@ for name, label in (("KB_FEISHU_APP_ID", "飞书 App ID"), ("KB_FEISHU_APP_SECRE
     os.environ[name] = values[name] = value
 
 try:
-    markdown, _ = fetch_feishu_section(sys.argv[1], sys.argv[2])
-    if not markdown.strip():
-        raise SourceError("指定章节没有可同步内容。")
+    credential()
 except SourceError as error:
     sys.exit(str(error))
 
@@ -39,7 +37,7 @@ try:
     os.replace(temp, config)
 finally:
     temp.unlink(missing_ok=True)
-print("PASS：飞书应用能读取指定章节。")
+print("PASS：飞书应用凭据有效。文档由用户授权后读取。")
 PY
 systemctl restart knowledge-kb-api.service knowledge-kb-mcp.service
 curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:18081/healthz

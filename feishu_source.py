@@ -248,8 +248,3 @@ def fetch_feishu_document(link, selected, access_token):
     document_id, revision, title = document_revision(link, access_token)
     markdown, line_blocks = render_section(list_blocks(document_id, revision, access_token), document_id, selected)
     return document_id, title, markdown, line_blocks
-
-
-def fetch_feishu_section(link, selected):
-    _, _, markdown, line_blocks = fetch_feishu_document(link, selected, credential())
-    return markdown, line_blocks

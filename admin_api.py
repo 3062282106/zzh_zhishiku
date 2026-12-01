@@ -22,8 +22,8 @@ from admin import (ManagementError, WebLoginError, access_contact_url, activate,
                    probe, reset_member_token, resolve_session, retrieval_feed, set_admin_password, set_admin_state,
                    set_access_contact_url, set_availability, set_member_grants, set_member_state, set_owner, task_feed,
                    versions)
-from feishu_source import bind_feishu, fetch_feishu_section
-from feishu_sync import UNTITLED, request_check, set_source_identity
+from feishu_source import bind_feishu
+from feishu_sync import UNTITLED, request_check, set_source_account
 from docling_parser import MAX_FILE, ParseError
 from file_ingest import SUPPORTED_SUFFIXES, jobs as file_jobs, queue as queue_file, queue_publication, retry as retry_file
 from notion_source import SourceError, bind_notion, list_sources, sync_source
@@ -272,7 +272,7 @@ class FeishuSourceRequest(BaseModel):
     url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
     title: Title | None = None
     section_heading: Title | None = None
-    sync_identity: Literal["account", "application"] = "application"
+    sync_identity: Literal["account"] = "account"
 
 
 class SourceSyncRequest(BaseModel):
@@ -280,7 +280,7 @@ class SourceSyncRequest(BaseModel):
 
 
 class FeishuIdentityRequest(BaseModel):
-    sync_identity: Literal["account", "application"]
+    sync_identity: Literal["account"]
 
 
 def router(hybrid):
@@ -601,10 +601,7 @@ def router(hybrid):
         try:
             with connect() as db, db.transaction():
                 source = bind_feishu(db, library, payload.url, payload.title or UNTITLED, payload.section_heading)
-                if payload.sync_identity == "account":
-                    set_source_identity(db, source["id"], identity, "account")
-                else:
-                    request_check(db, source["id"], enabled=True)
+                set_source_account(db, source["id"], identity)
                 return source
         except SourceError as error:
             raise HTTPException(error.status, str(error)) from None
@@ -618,7 +615,7 @@ def router(hybrid):
                     return request_check(db, identifier)
                 db.execute("UPDATE managed_source SET requested_by=%s WHERE id=%s AND NOT user_imported",
                            (identity["id"], identifier))
-                return sync_source(db, identifier, fetch_feishu_section)
+                return sync_source(db, identifier)
         except SourceError as error:
             raise HTTPException(error.status, str(error)) from None
 
@@ -635,7 +632,7 @@ def router(hybrid):
                                   identity: Annotated[dict, Depends(admin_identity)]):
         try:
             with connect() as db:
-                return set_source_identity(db, identifier, identity, payload.sync_identity)
+                return set_source_account(db, identifier, identity)
         except SourceError as error:
             raise HTTPException(error.status, str(error)) from None
 
