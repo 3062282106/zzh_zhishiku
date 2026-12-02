@@ -315,8 +315,8 @@ async function createLibrary() {
 </script>
 
 <template>
-  <div class="wrap">
-    <router-link v-if="libraryId" class="back" :to="{ name: 'kb' }">‹ 全部知识库</router-link>
+  <div class="wrap library-workspace">
+    <router-link v-if="libraryId" class="back" :to="{ name: 'kb' }">← 全部知识库</router-link>
     <PageHead :title="library?.name || '知识库'">
       <button v-if="!libraryId" class="btn" @click="newLibraryOpen = true">新建知识库</button>
       <button v-if="!testing" class="btn primary" :disabled="!store.libraries.length" @click="openUpload()">添加文档</button>
@@ -330,22 +330,22 @@ async function createLibrary() {
     </nav>
 
     <div v-if="!libraryId" class="overview">
-      <section class="card overview-panel">
-      <div class="panel-heading"><h2>企业知识库</h2><span class="muted">{{ store.libraries.length }} 个</span></div>
-      <EmptyState v-if="!store.libraries.length" title="还没有知识库" />
-      <table v-else class="library-table">
-        <thead><tr><th>知识库名称</th><th>生效文档</th><th>待处理</th><th>最近发布</th></tr></thead>
-        <tbody>
-          <tr v-for="item in store.libraries" :key="item.id">
-            <td><router-link class="library-name" :to="{ name: 'kb', params: { libraryId: item.id } }">{{ item.name }}</router-link></td>
-            <td>{{ libraryStats[item.id]?.live ?? '—' }}</td>
-            <td :class="{ 'issue-count': libraryStats[item.id]?.failed }">{{ libraryStats[item.id]?.failed ?? '—' }}</td>
-            <td class="muted">{{ fmtTime(libraryStats[item.id]?.updated_at) }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <section class="library-area" aria-label="企业知识库">
+        <EmptyState v-if="!store.libraries.length" title="还没有知识库" />
+        <div v-else class="library-grid">
+          <router-link v-for="item in store.libraries" :key="item.id" class="card library-tile"
+                       :to="{ name: 'kb', params: { libraryId: item.id } }">
+            <div class="library-tile-head"><span class="library-symbol" aria-hidden="true"></span><span aria-hidden="true" class="tile-arrow">↗</span></div>
+            <h2>{{ item.name }}</h2>
+            <div class="tile-meta">
+              <span>{{ libraryStats[item.id]?.live ?? '—' }} 篇生效</span>
+              <span v-if="libraryStats[item.id]?.failed" class="issue-count">{{ libraryStats[item.id].failed }} 项待处理</span>
+            </div>
+            <p v-if="libraryStats[item.id]?.updated_at" class="tile-date">最近发布 {{ fmtTime(libraryStats[item.id].updated_at) }}</p>
+          </router-link>
+        </div>
       </section>
-      <section class="card overview-panel">
+      <section class="card overview-panel attention">
         <div class="panel-heading"><h2>待处理</h2><span v-if="workspace" class="muted">{{ workspace.issue_count }} 项</span></div>
         <p v-if="workspaceError" class="issue-empty" role="alert">{{ workspaceError }}</p>
         <p v-else-if="!workspace || !workspace.issues.length" class="issue-empty muted">
@@ -368,8 +368,11 @@ async function createLibrary() {
 
     <div v-else class="document-layout" :class="{ 'with-preview': selectedDoc }">
     <div class="card document-list">
-      <div class="filters">
-        <input v-model="filters.q" class="search" type="search" aria-label="搜索文档" placeholder="搜索文档标题" @input="pageNo = 1">
+      <div class="doc-toolbar">
+        <label class="doc-search">
+          <span class="search-symbol" aria-hidden="true"></span>
+          <input v-model="filters.q" type="search" aria-label="搜索文档" placeholder="搜索文档标题" @input="pageNo = 1">
+        </label>
         <select v-model="filters.source" aria-label="来源" @change="pageNo = 1">
           <option value="">全部来源</option>
           <option v-for="(label, key) in SOURCE" :key="key" :value="key">{{ label }}</option>
@@ -393,7 +396,7 @@ async function createLibrary() {
           <table>
             <thead><tr><th>文档名称</th><th>来源</th><th>状态</th><th>最近发布</th><th>操作</th></tr></thead>
             <tbody>
-              <tr v-for="doc in slice" :key="doc.id">
+              <tr v-for="doc in slice" :key="doc.id" :class="{ 'selected-row': selectedId === doc.id }" @click="selectedId = doc.id">
                 <td>
                   <button class="doc-link" :aria-pressed="selectedId === doc.id" @click="selectedId = doc.id">{{ doc.title }}</button>
                   <small v-if="doc.owner" class="muted owner">{{ doc.owner }}</small>
@@ -405,7 +408,7 @@ async function createLibrary() {
                   <small v-else-if="doc.sync_requested && doc.current_version" class="muted owner">同步中</small>
                 </td>
                 <td class="muted date-cell">{{ fmtTime(doc.live_updated_at) }}</td>
-                <td>
+                <td @click.stop>
                   <div class="row-actions">
                     <button v-if="canRetry(doc)" class="btn sm" :disabled="!!busyId" @click="retry(doc)">重试</button>
                     <DocMenu :doc="doc" @changed="refreshDocs()" @deleted="refreshDocs()"
@@ -494,15 +497,36 @@ async function createLibrary() {
 </template>
 
 <style scoped>
-.back { display: inline-block; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
-.back:hover, .doc-link:hover, .library-name:hover { color: var(--brand-ink); text-decoration: underline; }
-.library-name { font-weight: 550; }
+.library-workspace :deep(.page-head) { align-items:center; margin-bottom:20px; }
+.library-workspace :deep(.page-head h1) { font-size:clamp(23px, 2.5vw, 30px); font-weight:690; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.back { display: inline-block; margin-bottom: 8px; color: var(--ink-2); font-size: 13px; }
+.back:hover, .doc-link:hover { color: var(--brand-ink); text-decoration: underline; }
+.library-workspace .tabs { gap:20px; }
+.library-area { min-width:0; }
+.library-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.library-tile { display:flex; flex-direction:column; gap:8px; padding:16px 18px; min-height:142px; color:var(--ink); border-radius:12px; transition:background .15s,border-color .15s; }
+.library-tile:hover { border-color:#aebcfb; background:#fbfcff; }
+.library-tile-head,.tile-meta { display:flex; align-items:center; gap:9px; }
+.library-tile-head { justify-content:space-between; }
+.library-symbol { width:28px;height:26px;border-radius:7px;background:var(--brand-weak); position:relative; }
+.library-symbol::after { content:""; position:absolute; inset:7px; border:1.5px solid var(--brand-ink); border-radius:2px; box-shadow:0 -3px 0 -1.5px var(--brand-ink); }
+.tile-arrow { color:var(--muted); font-size:15px; }
+.library-tile h2 { font-size:16px; line-height:1.35; font-weight:650; overflow-wrap:anywhere; }
+.tile-meta { font-size:13px; color:var(--ink-2); flex-wrap:wrap; }
+.tile-date { font-size:12px; color:var(--muted); margin-top:auto; }
+.doc-toolbar { display:grid; grid-template-columns:minmax(130px,1fr) repeat(2,minmax(95px,136px)) auto; gap:8px; align-items:center; padding:12px 14px; }
+.doc-search { display:flex; align-items:center; gap:8px; height:34px; max-width:340px; min-width:0; padding:0 10px; border:1px solid var(--line-2); border-radius:6px; background:#fff; }
+.doc-search:focus-within { border-color:var(--brand); }
+.doc-search input { width:100%; min-width:0; color:var(--ink); border:0; background:transparent; outline:0; font-size:13px; box-shadow:none; }
+.search-symbol { width:10px; height:10px; flex:none; border:1.5px solid var(--muted); border-radius:50%; position:relative; }
+.search-symbol::after { content:""; width:4px; height:1.5px; background:var(--muted); position:absolute; right:-3px; bottom:-1px; transform:rotate(45deg); }
 .document-table { overflow-x: auto; }
-.document-table table { min-width: 650px; }
-.document-table th:first-child { width: 35%; }
-.document-table th:nth-child(3) { width: 26%; }
-.document-table th, .document-table td { vertical-align: top; }
-.doc-link { text-align: left; font: inherit; font-weight: 550; color: var(--brand-ink); overflow-wrap: anywhere; }
+.document-table table { min-width: 600px; }
+.document-table th:first-child { width: 37%; }
+.document-table th:nth-child(3) { width: 23%; }
+.document-table td { vertical-align:middle; padding-block:7px; }
+.document-table tbody tr:hover, .document-table .selected-row { background:#f4f6ff; }
+.doc-link { text-align: left; font: inherit; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; white-space:normal; }
 .row-actions { display: flex; gap: 6px; }
 .source-cell, .date-cell, .row-actions { white-space: nowrap; }
 .owner, .doc-error { display: block; margin-top: 4px; }
@@ -511,10 +535,11 @@ async function createLibrary() {
 .source-facts { display: grid; grid-template-columns: max-content 1fr; gap: 12px 24px; }
 .source-facts dt { color: var(--muted); }
 .source-facts dd { margin: 0; }
-.overview, .document-layout.with-preview { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); align-items: start; gap: 16px; }
+.overview, .document-layout.with-preview { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); align-items: start; gap: 17px; }
 .overview-panel, .document-list, .doc-preview { min-width: 0; }
 .panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); }
 .panel-heading h2 { font-size:15px; overflow-wrap:anywhere; }
+.attention .panel-heading { background:#fbfcfe; border-radius:10px 10px 0 0; }
 .panel-heading .muted, .issue-empty { font-size:13px; }
 .issues { list-style:none; padding:0; margin:0; max-height:450px; overflow:auto; }
 .issues a { display:block; padding:11px 16px; color:var(--ink); }
@@ -529,4 +554,10 @@ async function createLibrary() {
 .preview-chunk { border-top:1px solid var(--line); padding-top:10px; }
 .preview-chunk p { white-space:pre-wrap; overflow-wrap:anywhere; max-height:130px; overflow:auto; margin-top:4px; }
 @media (max-width: 960px) { .overview, .document-layout.with-preview { grid-template-columns:1fr; } }
+@media (max-width: 620px) {
+  .library-workspace :deep(.page-head) { align-items:flex-start; flex-wrap:wrap; }
+  .doc-toolbar { grid-template-columns:repeat(2,minmax(0,1fr)) auto; }
+  .doc-search { grid-column:1/-1; max-width:none; }
+}
+@media (max-width: 390px) { .library-grid { grid-template-columns:1fr; } }
 </style>

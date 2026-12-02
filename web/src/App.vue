@@ -129,18 +129,18 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </template>
 
 <style scoped>
-.workspace-shell { height: 100dvh; display: flex; flex-direction: column; background: #f5f6f8; }
+.workspace-shell { height: 100dvh; display: flex; flex-direction: column; background: #f7f8fa; }
 .workspace-header { background: #fff; border-bottom: 1px solid var(--line); flex: none; }
-.workspace-bar { max-width: 1480px; min-height: 58px; padding: 0 30px; margin: auto; display: flex; align-items: center; gap: 28px; }
+.workspace-bar { max-width: 1376px; min-height: 62px; padding: 0 clamp(20px, 4vw, 48px); margin: auto; display: flex; align-items: center; gap: 26px; }
 .workspace-brand, .workspace-account { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .workspace-brand { font-size: 16px; color: var(--ink); }
 .workspace-brand .mark { width: 29px; height: 29px; }
 .workspace-nav { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
-.workspace-nav a { padding: 7px 11px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; font-weight: 500; }
+.workspace-nav a { padding: 7px 12px; border-radius: 8px; color: var(--ink-2); white-space: nowrap; font-weight: 500; }
 .workspace-nav a:hover { background: var(--bg); }
 .workspace-nav a.active { background: var(--brand-weak); color: var(--brand-ink); font-weight: 650; }
 .workspace-account { margin-left: auto; color: var(--ink-2); }
-.workspace-content { flex: 1; min-height: 0; overflow: auto; width: 100%; padding: 24px max(20px, calc((100% - 1380px) / 2)) 28px; }
+.workspace-content { flex: 1; min-height: 0; overflow: auto; width: 100%; padding: 32px clamp(20px, 4vw, 48px) 36px; }
 .member-main { max-width: 1050px; margin: 0 auto; padding-inline: 20px; }
 @media (max-width: 640px) {
   .workspace-bar { gap: 9px; padding: 0 12px; }
