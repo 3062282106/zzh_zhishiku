@@ -12,11 +12,12 @@ import ToastHost from "./components/ToastHost.vue";
 
 const NAV = [
   { title: "知识管理", items: [
+    { key: "chat", label: "知识问答", to: "/chat" },
     { key: "kb", label: "知识库", to: "/kb" },
   ] },
 ];
 const TITLES = {
-  kb: "知识库", doc: "知识库",
+  chat: "知识问答", kb: "知识库", doc: "知识库",
 };
 
 const route = useRoute();
@@ -38,9 +39,12 @@ watch(
 );
 
 watch([() => auth.me?.role, () => route.name], ([role, page]) => {
-  if (role === "member" && page !== "query") router.replace({ name: "query" });
-  if (role === "admin" && page === "query") router.replace({ name: "kb" });
+  if (role === "member" && page !== "query" && page !== "chat") router.replace({ name: "chat" });
+  if (role === "admin" && page === "query") router.replace({ name: "chat" });
 });
+
+const memberPersonal = computed(() => route.name === "query"
+  && Boolean(route.query.personal || route.query.document || route.query.feishu));
 
 async function connected() {
   const token = auth.token;
@@ -103,7 +107,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
     </div>
   </div>
 
-  <router-view v-else-if="auth.me.role === 'member' && route.name === 'query'" @logout="logout" />
+  <div v-else-if="auth.me.role === 'member' && (route.name === 'query' || route.name === 'chat')" class="member-page">
+    <header class="topbar">
+      <div class="member-brand"><span class="mark">知</span><b>知序 · 企业知识库</b></div>
+      <div class="member-account"><span>{{ auth.me.name }}</span><button class="btn link" @click="logout">退出登录</button></div>
+    </header>
+    <main class="member-main">
+      <nav class="member-nav" aria-label="知识库视图">
+        <router-link class="btn" :class="{ primary: route.name === 'chat' }" :to="{ name: 'chat' }">知识问答</router-link>
+        <router-link class="btn" :class="{ primary: route.name === 'query' && !memberPersonal }"
+                     :to="{ name: 'query', query: {} }">查询资料</router-link>
+        <router-link class="btn" :class="{ primary: memberPersonal }"
+                     :to="{ name: 'query', query: { personal: '1' } }">个人知识库</router-link>
+      </nav>
+      <router-view />
+    </main>
+  </div>
 
   <div v-else-if="auth.me.role === 'admin' && route.name !== 'query'" class="app">
     <aside class="side">
@@ -126,7 +145,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
         <div class="crumb">{{ title }}</div>
         <div class="org">管理后台</div>
       </header>
-      <div ref="view" class="view">
+      <div ref="view" class="view" :class="{ 'chat-view': route.name === 'chat' }">
         <router-view />
       </div>
     </div>
@@ -135,3 +154,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   <ConfirmDialog />
   <ToastHost />
 </template>
+
+<style scoped>
+.member-page { min-height: 100dvh; }
+.member-brand, .member-account { display: flex; align-items: center; gap: 10px; }
+.member-account { color: var(--muted); font-size: 13px; }
+.member-main { width: min(1000px, calc(100% - 32px)); margin: 24px auto; }
+.member-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.chat-view { padding-bottom: 24px; }
+@media (max-width: 550px) {
+  .member-page .topbar { padding: 0 14px; }
+  .member-account span { display: none; }
+}
+</style>

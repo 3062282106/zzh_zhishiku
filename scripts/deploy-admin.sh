@@ -18,7 +18,7 @@ test -s "$envfile"
 systemctl is-active --quiet knowledge-kb-api.service
 systemctl is-active --quiet knowledge-kb-mcp.service
 
-files=(access.py admin.py admin_api.py admin_schema.sql agent_import.py api.py docling_parser.py feishu_source.py feishu_sync.py file_ingest.py
+files=(access.py admin.py admin_api.py admin_schema.sql agent_import.py api.py deepseek_chat.py docling_parser.py feishu_source.py feishu_sync.py file_ingest.py
        import_api.py mcp_server.py notion_source.py search.py schema.sql)
 for file in "${files[@]}"; do
   test -s "$release/$file"

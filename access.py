@@ -46,8 +46,7 @@ MEMBER_VISIBLE_FROM = MEMBER_LIBRARIES_FROM + """
     JOIN source_chunk c ON c.platform = d.platform
          AND c.document_id = d.document_id AND c.version = d.current_version
     WHERE m.token_hash = %s AND m.enabled AND (""" + MEMBER_LIBRARY_ACCESS + ")" + PUBLISHED_AND_VALID
-ADMIN_VISIBLE_FROM = """
-    FROM admin_import_token t
+ADMIN_VISIBLE_JOINS = """
     JOIN admin_account a ON a.id = t.admin_id
     JOIN admin_upload_grant g ON g.admin_id = a.id
     JOIN knowledge_base kb ON kb.id = g.library AND kb.owner_member_id IS NULL
@@ -55,8 +54,19 @@ ADMIN_VISIBLE_FROM = """
     JOIN source_chunk c ON c.platform = d.platform
          AND c.document_id = d.document_id AND c.version = d.current_version
     WHERE t.token_hash = %s AND a.enabled
-""" + PUBLISHED_AND_VALID
+"""
+ADMIN_VISIBLE_FROM = " FROM admin_import_token t " + ADMIN_VISIBLE_JOINS + PUBLISHED_AND_VALID
+ADMIN_WEB_VISIBLE_FROM = (
+    " FROM admin_session t " + ADMIN_VISIBLE_JOINS + " AND t.expires_at > now() " + PUBLISHED_AND_VALID
+)
 ADMIN_MCP_PREFIX = "imp_"
+
+
+@dataclass(frozen=True)
+class WebSearchScope:
+    token: str
+    admin: bool
+    library: str | None = None
 
 
 @dataclass
@@ -127,9 +137,20 @@ def is_admin_mcp_token(token):
     return len(token) == 47 and token.startswith(ADMIN_MCP_PREFIX)
 
 
-def reader_visibility(token, columns="c.chunk_id"):
-    scope = ADMIN_VISIBLE_FROM if is_admin_mcp_token(token) else MEMBER_VISIBLE_FROM
+def reader_visibility(token, columns="c.chunk_id", *, web_admin=False):
+    if web_admin:
+        scope = ADMIN_WEB_VISIBLE_FROM
+    else:
+        scope = ADMIN_VISIBLE_FROM if is_admin_mcp_token(token) else MEMBER_VISIBLE_FROM
     return "SELECT " + columns + "\n" + scope
+
+
+def web_admin_id(db, digest):
+    row = db.execute("""
+        SELECT a.id FROM admin_session s JOIN admin_account a ON a.id=s.admin_id
+        WHERE s.token_hash=%s AND s.expires_at > now() AND a.enabled
+    """, (digest,)).fetchone()
+    return row[0] if row else None
 
 
 def reader_id(db, token, digest):
@@ -193,19 +214,30 @@ def seed(connection):
 
 def authorized_ids(connection, token, subset=None, *, trace=None):
     with measure(trace, "authorization"):
+        scope = token if isinstance(token, WebSearchScope) else None
+        if scope is not None:
+            token = scope.token
+        web_admin = bool(scope and scope.admin)
         digest = reader_digest(connection, token)
+        fragment = ""
+        parameters = [digest]
+        if scope and scope.library is not None:
+            fragment = " AND d.kb_id = %s"
+            parameters.append(scope.library)
         if subset is not None:
-            rows = connection.execute(reader_visibility(token) + " AND c.chunk_id = ANY(%s)",
-                                      (digest, list(subset))).fetchall()
+            rows = connection.execute(reader_visibility(token, web_admin=web_admin) + fragment
+                                      + " AND c.chunk_id = ANY(%s)", (*parameters, list(subset))).fetchall()
             return {row[0] for row in rows}
-        member = reader_id(connection, token, digest)
+        member = web_admin_id(connection, digest) if web_admin else reader_id(connection, token, digest)
         if member is None:
             raise PermissionError("Invalid or disabled knowledge account")
         if trace is None:
-            return {row[0] for row in connection.execute(reader_visibility(token), (digest,)).fetchall()}
+            return {row[0] for row in connection.execute(reader_visibility(token, web_admin=web_admin) + fragment,
+                                                         parameters).fetchall()}
         trace.member_id = member
-        trace.chunk_libraries = dict(connection.execute(reader_visibility(token, "c.chunk_id, d.kb_id"),
-                                                        (digest,)).fetchall())
+        trace.chunk_libraries = dict(connection.execute(
+            reader_visibility(token, "c.chunk_id, d.kb_id", web_admin=web_admin) + fragment, parameters
+        ).fetchall())
         return set(trace.chunk_libraries)
 
 

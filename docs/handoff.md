@@ -54,6 +54,7 @@ admin.* → 全部转发到 127.0.0.1:18081（API + 控制台静态文件）
 - 控制台管理员账号 → 服务器 `/etc/knowledge-kb/api.env` 的 `KB_ADMIN_USER` / `KB_ADMIN_PASSWORD`（首次部署生成，之后在控制台改）
 - 数据库密码 → 服务器 `/opt/knowledge-kb/.local/postgres-password.txt`
 - 部署令牌 `KB_ADMIN_TOKEN` → 同一个 `api.env`，脚本和 CI 用它，人不走这个
+- 网页知识问答 → 在同一个 `api.env` 设置 `DEEPSEEK_API_KEY`，重启 `knowledge-kb-api.service` 后读取。默认模型是 `deepseek-flash`，可用 `KB_DEEPSEEK_MODEL` 设为 `deepseek-v4-pro`。问答复用现有检索链路，命中文档后调用 DeepSeek 生成。未配置密钥时返回可读的授权来源。
 - SSH → 私钥 `~/.ssh/kb_repo`，`root@47.120.35.20`
 
 ---

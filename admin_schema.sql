@@ -167,7 +167,7 @@ CREATE TABLE IF NOT EXISTS retrieval_event (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     member_id text NOT NULL,
-    channel text NOT NULL CHECK (channel IN ('mcp', 'api')),
+    channel text NOT NULL CHECK (channel IN ('mcp', 'api', 'chat')),
     status text NOT NULL CHECK (status IN ('evidence_found', 'insufficient_evidence', 'unavailable')),
     searched_library_ids text[] NOT NULL,
     evidence_library_ids text[] NOT NULL,
@@ -175,6 +175,14 @@ CREATE TABLE IF NOT EXISTS retrieval_event (
     duration_ms integer NOT NULL,
     stages_ms jsonb NOT NULL
 );
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='retrieval_event'::regclass
+        AND conname='retrieval_event_channel_check' AND pg_get_constraintdef(oid) NOT LIKE '%chat%') THEN
+        ALTER TABLE retrieval_event DROP CONSTRAINT retrieval_event_channel_check;
+        ALTER TABLE retrieval_event ADD CONSTRAINT retrieval_event_channel_check CHECK (channel IN ('mcp', 'api', 'chat'));
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS retrieval_event_recorded_at ON retrieval_event(recorded_at);
 CREATE TABLE IF NOT EXISTS member_web_session (
     token_hash text PRIMARY KEY,

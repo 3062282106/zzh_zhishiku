@@ -1,17 +1,13 @@
 <script setup>
 import { computed, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { auth } from "../auth";
+import { useRoute } from "vue-router";
 import { downloadKnowledgeFile, enc, isKnowledgeFile, knowledgeApi } from "../api";
 import { chunkWhere } from "../format";
 import Drawer from "../components/Drawer.vue";
 import MemberCatalog from "./MemberCatalog.vue";
 import PersonalLibrary from "./PersonalLibrary.vue";
 
-defineEmits(["logout"]);
-
 const route = useRoute();
-const router = useRouter();
 const showPersonal = computed(() => Boolean(route.query.personal || route.query.document || route.query.feishu));
 const question = ref("");
 const result = ref(null);
@@ -63,16 +59,7 @@ async function downloadSource(item) {
 </script>
 
 <template>
-  <div class="member-page">
-    <header class="topbar">
-      <div class="member-brand"><span class="mark">知</span><b>知序 · 企业知识库</b></div>
-      <div class="member-account"><span>{{ auth.me.name }}</span><button class="btn link" @click="$emit('logout')">退出登录</button></div>
-    </header>
-    <main>
-      <nav class="member-nav" aria-label="知识库视图">
-        <button class="btn" :class="{ primary: !showPersonal }" :aria-pressed="!showPersonal" @click="router.replace({ query: {} })">查询知识库</button>
-        <button class="btn" :class="{ primary: showPersonal }" :aria-pressed="showPersonal" @click="router.replace({ query: { personal: '1' } })">个人知识库</button>
-      </nav>
+  <section>
       <PersonalLibrary v-if="showPersonal" />
       <template v-else>
         <h1>查询知识库</h1>
@@ -94,8 +81,7 @@ async function downloadSource(item) {
         <p v-else-if="result" class="note" role="status">没有找到相关资料。</p>
         <MemberCatalog />
       </template>
-    </main>
-  </div>
+  </section>
 
   <Drawer v-if="selected" :title="selected.title" :subtitle="selected.heading_path.join(' / ')" :autofocus="false" @close="selected = null">
     <p v-if="selected.locator.position_unit === 'csv_line'" class="muted">{{ chunkWhere(selected, 0) }}</p>
@@ -108,12 +94,8 @@ async function downloadSource(item) {
 </template>
 
 <style scoped>
-.member-page { min-height: 100vh; }
-.member-brand, .member-account, .search-box { display: flex; align-items: center; gap: 10px; }
-.member-account { color: var(--muted); font-size: 13px; }
-main { width: min(1000px, calc(100% - 32px)); margin: 34px auto; }
+.search-box { display: flex; align-items: center; gap: 10px; }
 h1 { margin-bottom: 16px; font-size: 26px; }
-.member-nav { display: flex; gap: 8px; margin-bottom: 20px; }
 .search-box { margin-bottom: 24px; }
 .search-box input { flex: 1; min-width: 0; height: 42px; padding: 0 12px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 6px; }
 .search-box button { height: 42px; }

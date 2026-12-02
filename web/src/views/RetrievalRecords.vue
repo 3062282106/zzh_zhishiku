@@ -14,7 +14,8 @@ const STATUS = {
   insufficient_evidence: { label: "证据不足", style: "draft" },
   unavailable: { label: "服务异常", style: "failed" },
 };
-const STAGES = { authorization: "权限校验", recall: "召回（含向量化）", rerank: "重排" };
+const STAGES = { authorization: "权限校验", recall: "召回（含向量化）", rerank: "重排", generation: "生成回答" };
+const CHANNELS = { mcp: "MCP", api: "API", chat: "知识问答" };
 const filters = reactive({ days: 7, member: "", library: "", status: "" });
 const rows = ref([]);
 const cursor = ref(null);
@@ -120,7 +121,7 @@ onUnmounted(() => request?.abort());
     <div class="kv">
       <div class="k">成员</div><div>{{ selected.member_name }}</div>
       <div class="k">时间</div><div>{{ new Date(selected.recorded_at).toLocaleString('zh-CN', { hour12: false }) }}</div>
-      <div class="k">接入方式</div><div>{{ selected.channel === 'mcp' ? 'MCP' : 'API' }}</div>
+      <div class="k">接入方式</div><div>{{ CHANNELS[selected.channel] }}</div>
       <div class="k">检索范围</div><div>{{ names(selected.searched_libraries) }}</div>
       <div class="k">证据来源</div><div>{{ names(selected.evidence_libraries) }}</div>
       <div class="k">返回片段</div><div>{{ selected.evidence_count }} 条</div>
