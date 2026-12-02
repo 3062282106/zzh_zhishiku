@@ -60,7 +60,7 @@ export function chunkWhere(chunk, index) {
     return "第 " + locator.pages.join("、") + " " + unit;
   }
   if (locator.line_start) return "快照第 " + locator.line_start + "–" + locator.line_end + " 行";
-  return "分块 " + (index + 1);
+  return index == null ? "—" : "分块 " + (index + 1);
 }
 
 export function activeGrants(member) {

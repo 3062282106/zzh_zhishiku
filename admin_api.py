@@ -18,6 +18,7 @@ from access import (MEMBER_LIBRARIES_FROM, MEMBER_LIBRARY_ACCESS, PUBLISHED_AND_
                     is_member_web_token, member_web_identity, reader_digest, reader_id, reader_visibility, token_hash,
                     web_admin_id)
 from admin import (ManagementError, WebLoginError, access_contact_url, activate, admin_directory, audit_feed,
+                   compare_library_retrieval,
                    close_session, create_admin, create_member, delete_document, documents, issue_member_web_setup, libraries,
                    member_directory, migrate, open_member_web_session, open_session, preview,
                    probe, reset_member_token, resolve_session, retrieval_feed, set_admin_password, set_admin_state,
@@ -264,6 +265,10 @@ class OwnerRequest(BaseModel):
 class ProbeRequest(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     member: Title
+
+
+class LibraryProbeRequest(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)]
 
 
 class FeishuSourceRequest(BaseModel):
@@ -580,6 +585,15 @@ def router(hybrid):
     def list_documents(library: str):
         with connect() as db:
             return documents(db, library, include_pending=True)
+
+    @control.post("/libraries/{library}/retrieval-test")
+    def test_library_retrieval(library: str, payload: LibraryProbeRequest, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with connect() as db:
+            if not db.execute("SELECT 1 FROM knowledge_base WHERE id=%s AND owner_member_id IS NULL",
+                              (library,)).fetchone():
+                raise HTTPException(404, "找不到企业知识库。")
+            return compare_library_retrieval(db, library, payload.question)
 
     @control.get("/libraries/{library}/sources")
     def sources(library: str):

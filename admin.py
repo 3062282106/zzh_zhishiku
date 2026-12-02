@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from secrets import token_bytes, token_urlsafe
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 import dashscope_models
-from access import token_hash
+from access import PUBLISHED_AND_VALID, reciprocal_rank_fusion, rerank_candidates, token_hash, vector_candidates
 from ingest import notion_units, split_text
 from metadata import normalize
 import search
@@ -331,6 +332,84 @@ def preview(db, document, version):
     if not row:
         raise ManagementError("找不到此版本。")
     return row
+
+
+def live_library_chunks(db, library, subset=None):
+    sql = """
+        SELECT c.chunk_id, d.platform, d.document_id, d.current_version
+        FROM knowledge_base k JOIN source_document d ON d.kb_id=k.id
+        JOIN source_chunk c ON c.platform=d.platform AND c.document_id=d.document_id AND c.version=d.current_version
+        WHERE k.id=%s AND k.owner_member_id IS NULL
+    """ + PUBLISHED_AND_VALID
+    args = [library]
+    if subset is not None:
+        sql += " AND c.chunk_id=ANY(%s)"
+        args.append(list(subset))
+    return {chunk: (platform, document, version) for chunk, platform, document, version in db.execute(sql, args)}
+
+
+def retrieval_stage(fetch):
+    started = perf_counter()
+    detail = ""
+    try:
+        hits = fetch()
+    except dashscope_models.ModelError as error:
+        hits, detail = [], str(error)
+    except (OSError, KeyError, TypeError, ValueError):
+        hits, detail = [], "检索服务暂不可用，请稍后重试。"
+    return {"state": "failed" if detail else "ok", "detail": detail, "hits": hits,
+            "duration_ms": round((perf_counter() - started) * 1000)}
+
+
+def compare_library_retrieval(db, library, question):
+    """Compare the production scoring stages within one shared library's live corpus."""
+    scope = live_library_chunks(db, library)
+    if not scope:
+        return {"has_chunks": False, "stages": {}}
+    allowed = set(scope)
+    keyword = retrieval_stage(lambda: search.search(question, 50, allowed))
+    vector = retrieval_stage(lambda: vector_candidates(question, allowed))
+    fused = retrieval_stage(lambda: reciprocal_rank_fusion(keyword["hits"], vector["hits"]))
+    failed = [label for label, item in [("关键词", keyword), ("向量", vector)] if item["state"] == "failed"]
+    if len(failed) == 2:
+        fused.update(state="failed", detail="关键词和向量召回均失败，无法融合。")
+    elif failed:
+        fused.update(state="degraded", detail=failed[0] + "召回失败，融合使用另一路召回结果。")
+    candidates = fused["hits"]
+    permitted = live_library_chunks(db, library, (hit["chunk_id"] for hit in candidates)) if candidates else {}
+    candidates = [hit for hit in candidates if hit["chunk_id"] in permitted][:30]
+    fused["hits"] = candidates
+
+    if candidates:
+        rerank = retrieval_stage(lambda: rerank_candidates(question, candidates, 5))
+        if rerank["state"] == "failed":
+            rerank.update(state="degraded", hits=candidates[:5])
+    else:
+        rerank = {"state": "skipped", "detail": "没有候选片段可重排。", "hits": [], "duration_ms": None}
+
+    stages = {"keyword": keyword, "vector": vector, "fusion": fused, "rerank": rerank}
+    seen = {hit["chunk_id"] for stage in stages.values() for hit in stage["hits"]}
+    live = live_library_chunks(db, library, seen) if seen else {}
+    fields = {"keyword": "score", "vector": "score", "fusion": "rrf_score", "rerank": "rerank_score"}
+    for name, stage in stages.items():
+        hits = []
+        for hit in stage["hits"]:
+            chunk = hit["chunk_id"]
+            if chunk not in live:
+                continue
+            platform, document, version = live[chunk]
+            hits.append({
+                "chunk_id": chunk, "title": hit.get("title") or "未命名文档",
+                "platform": hit.get("platform") or platform, "heading_path": hit.get("heading_path") or [],
+                "text": hit.get("text") or "", "version": version,
+                "document_id": document if platform == "upload" else None,
+                "source_url": hit.get("reference_url") or "", "locator": hit.get("locator") or {},
+                "score": hit.get(fields[name]),
+            })
+            if len(hits) == 5:
+                break
+        stage["hits"] = hits
+    return {"has_chunks": True, "stages": stages}
 
 
 def set_availability(db, document, expected, expected_published, expected_valid_until, published, valid_until,

@@ -253,6 +253,22 @@ def authorized_query(connection, token, question, limit=5, *, filters=None, trac
     return [hit for hit in hits if hit["chunk_id"] in still_allowed]
 
 
+def vector_candidates(question, allowed, filters=None):
+    vector = dashscope_models.embed([question], "query")[0]
+    return vector_search(vector, 50, allowed, filters)
+
+
+def reciprocal_rank_fusion(lexical, semantic):
+    scores, candidates = {}, {}
+    for ranking in (lexical, semantic):
+        for rank, row in enumerate(ranking, 1):
+            chunk_id = row["chunk_id"]
+            candidates.setdefault(chunk_id, row)
+            scores[chunk_id] = scores.get(chunk_id, 0) + 1 / (60 + rank)
+    ordered = sorted(candidates, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
+    return [{**candidates[chunk_id], "rrf_score": scores[chunk_id]} for chunk_id in ordered]
+
+
 def authorized_fusion_candidates(connection, token, question, *, allow_fallback=True, filters=None, trace=None):
     allowed = authorized_ids(connection, token, trace=trace)
     if not allowed:
@@ -262,25 +278,23 @@ def authorized_fusion_candidates(connection, token, question, *, allow_fallback=
     with measure(trace, "recall"):
         lexical = search(question, 50, allowed, filters)
         try:
-            vector = dashscope_models.embed([question], "query")[0]
-            semantic = vector_search(vector, 50, allowed, filters)
+            semantic = vector_candidates(question, allowed, filters)
         except (dashscope_models.ModelError, OSError):
             if not allow_fallback:
                 raise
             print("Vector retrieval unavailable; using authorized keyword results.", file=sys.stderr)
             semantic = []
 
-    scores, candidates = {}, {}
-    for ranking in (lexical, semantic):
-        for rank, row in enumerate(ranking, 1):
-            chunk_id = row["chunk_id"]
-            candidates.setdefault(chunk_id, row)
-            scores[chunk_id] = scores.get(chunk_id, 0) + 1 / (60 + rank)
-    if not candidates:
+    fused = reciprocal_rank_fusion(lexical, semantic)
+    if not fused:
         return []
-    permitted = authorized_ids(connection, token, candidates, trace=trace)
-    combined = sorted(permitted, key=lambda chunk_id: (-scores[chunk_id], chunk_id))[:30]
-    return [{**candidates[chunk_id], "rrf_score": scores[chunk_id]} for chunk_id in combined]
+    permitted = authorized_ids(connection, token, [hit["chunk_id"] for hit in fused], trace=trace)
+    return [hit for hit in fused if hit["chunk_id"] in permitted][:30]
+
+
+def rerank_candidates(question, hits, limit):
+    ranked = dashscope_models.rerank(question, [passage(hit) for hit in hits], limit)
+    return [{**hits[index], "rerank_score": score} for index, score in ranked]
 
 
 def authorized_rerank(connection, token, question, hits, limit, *, allow_fallback=True, trace=None):
@@ -288,8 +302,7 @@ def authorized_rerank(connection, token, question, hits, limit, *, allow_fallbac
         return []
     try:
         with measure(trace, "rerank"):
-            ranked = dashscope_models.rerank(question, [passage(hit) for hit in hits], limit)
-        hits = [{**hits[index], "rerank_score": score} for index, score in ranked]
+            hits = rerank_candidates(question, hits, limit)
     except dashscope_models.ModelError:
         if not allow_fallback:
             raise

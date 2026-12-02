@@ -7,6 +7,7 @@ import StatusPill from "../components/StatusPill.vue";
 import DocMenu from "../components/DocMenu.vue";
 import Drawer from "../components/Drawer.vue";
 import UploadDrawer from "../components/UploadDrawer.vue";
+import LibraryRetrievalTest from "./LibraryRetrievalTest.vue";
 import { store, loadLibraries, libraryById } from "../store";
 import { api, enc, feishuError } from "../api";
 import { VISIBILITY, SOURCE, fmtTime } from "../format";
@@ -16,6 +17,7 @@ const route = useRoute();
 const router = useRouter();
 const libraryId = computed(() => route.params.libraryId || "");
 const library = computed(() => libraryById(libraryId.value));
+const testing = computed(() => !!libraryId.value && route.query.tab === "retrieval");
 const docs = ref([]);
 const loading = ref(false);
 const loadError = ref("");
@@ -111,9 +113,10 @@ watch(libraryId, id => {
   resetFilters();
   if (id) {
     store.activeLibrary = id;
-    refreshDocs();
+    if (!testing.value) refreshDocs();
   }
 }, { immediate: true });
+watch(testing, value => { if (!value && !request) refreshDocs(); });
 
 onMounted(() => {
   const { feishu, feishu_code: code, ...query } = route.query;
@@ -134,7 +137,7 @@ onMounted(() => {
     router.replace({ query });
   }
   timer = window.setInterval(() => {
-    if (!document.hidden && !busyId.value) refreshDocs({ background: true });
+    if (!document.hidden && !busyId.value && !testing.value) refreshDocs({ background: true });
   }, 10000);
 });
 onUnmounted(() => {
@@ -262,8 +265,15 @@ async function createLibrary() {
     <router-link v-if="libraryId" class="back" :to="{ name: 'kb' }">‹ 全部知识库</router-link>
     <PageHead :title="library?.name || '知识库'">
       <button v-if="!libraryId" class="btn" @click="newLibraryOpen = true">新建知识库</button>
-      <button class="btn primary" :disabled="!store.libraries.length" @click="openUpload()">添加文档</button>
+      <button v-if="!testing" class="btn primary" :disabled="!store.libraries.length" @click="openUpload()">添加文档</button>
     </PageHead>
+
+    <nav v-if="libraryId" class="tabs" aria-label="知识库功能">
+      <router-link :to="{ name: 'kb', params: { libraryId }, query: {} }"
+                   :class="{ on: !testing }" :aria-current="!testing ? 'page' : null">文档</router-link>
+      <router-link :to="{ name: 'kb', params: { libraryId }, query: { tab: 'retrieval' } }"
+                   :class="{ on: testing }" :aria-current="testing ? 'page' : null">检索测试</router-link>
+    </nav>
 
     <div v-if="!libraryId" class="card">
       <EmptyState v-if="!store.libraries.length" title="还没有知识库" />
@@ -277,6 +287,8 @@ async function createLibrary() {
         </tbody>
       </table>
     </div>
+
+    <LibraryRetrievalTest v-else-if="testing" :key="libraryId" :library-id="libraryId" />
 
     <div v-else class="card document-list">
       <div class="filters">
