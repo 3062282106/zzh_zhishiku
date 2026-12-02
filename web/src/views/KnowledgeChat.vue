@@ -63,6 +63,7 @@ onMounted(async () => {
     if (!lifetime.signal.aborted) optionsError.value = problem.message;
   } finally {
     initializing.value = false;
+    followAnswer();
   }
 });
 
@@ -160,10 +161,12 @@ function answerParts(result) {
 
 async function openSource(source) {
   if (opening.value) return;
+  const thread = conversations.active;
   opening.value = true;
   referenceError.value = "";
   try {
-    reference.value = await knowledgeApi("/chat/references/" + enc(source.chunk_id), { signal: lifetime.signal });
+    const result = await knowledgeApi("/chat/references/" + enc(source.chunk_id), { signal: lifetime.signal });
+    if (conversations.active === thread) reference.value = result;
   } catch (problem) {
     if (!lifetime.signal.aborted) referenceError.value = problem.message;
   } finally {
@@ -187,7 +190,7 @@ async function download() {
 
 <template>
   <div class="chat-layout" :class="{ 'with-reference': reference }">
-  <div class="chat">
+  <div class="chat card" :class="{ 'has-turns': turns.length }">
     <div class="chat-head">
       <h1>知识问答</h1>
       <div class="chat-actions">
@@ -206,11 +209,12 @@ async function download() {
     <section v-if="turns.length" ref="transcript" class="transcript" aria-label="对话" aria-live="polite">
       <article v-for="(turn, index) in turns" :key="index" class="turn">
         <p class="question">{{ turn.question }}</p>
-        <div class="reply">
+        <div class="reply" :class="{ 'no-evidence': turn.result?.status === 'insufficient_evidence' }">
           <span class="mark" aria-hidden="true">知</span>
           <div class="reply-body">
             <p v-if="!turn.result" class="muted" role="status">正在查找资料并回答…</p>
             <template v-else>
+              <b v-if="turn.result.status === 'insufficient_evidence'" class="answer-heading">资料不足</b>
               <div class="answer">
                 <template v-for="(part, at) in answerParts(turn.result)" :key="at">
                   <button v-if="part.source" type="button" class="citation" :aria-label="'查看引用 ' + part.source.number"
@@ -232,16 +236,15 @@ async function download() {
     </section>
 
     <div v-else class="welcome">
-      <h2>你想查什么？</h2>
-      <p class="muted">从已授权的资料里查答案。</p>
-      <div v-if="enabled" class="examples">
-        <button v-for="example in examples" :key="example" class="btn sm" @click="useExample(example)">{{ example }}</button>
-      </div>
+      <span class="mark welcome-mark" aria-hidden="true">知</span>
+      <h2>今天想查什么？</h2>
+      <p class="muted">向已授权的知识库提问，答案可查看来源。</p>
     </div>
 
+    <div class="chat-footer">
     <p v-if="error || referenceError" class="chat-error" role="alert">{{ error || referenceError }}</p>
-    <form class="composer card" @submit.prevent="send">
-      <textarea ref="input" v-model="question" rows="2" maxlength="1024" aria-label="输入问题"
+    <form class="composer" @submit.prevent="send">
+      <textarea ref="input" v-model="question" rows="1" maxlength="1024" aria-label="输入问题"
                 placeholder="输入问题，按 Enter 发送" :disabled="!enabled" @keydown.enter="enter"></textarea>
       <div class="composer-tools">
         <select v-model="library" aria-label="检索范围" :disabled="busy || initializing">
@@ -251,17 +254,23 @@ async function download() {
         <button class="btn primary" :disabled="busy || !enabled || !question.trim()">{{ busy ? '回答中…' : '发送' }}</button>
       </div>
     </form>
+    <div v-if="enabled && !turns.length" class="examples" aria-label="示例问题">
+      <button v-for="example in examples" :key="example" class="btn sm" @click="useExample(example)">{{ example }}</button>
+    </div>
     <p v-if="initializing || !enabled || !modelReady" class="availability" role="status">
       {{ optionsError || (initializing ? '正在读取可用知识库…' : !enabled ? '当前账号没有可以问答的知识库。' : 'DeepSeek 尚未配置，当前可查询原文。') }}
     </p>
+    </div>
   </div>
 
   <aside v-if="reference" class="card reference" aria-label="原文引用">
     <div class="reference-head"><h2>{{ reference.title }}</h2><button class="btn ghost sm" @click="reference = null">关闭</button></div>
     <p v-if="reference.heading_path.length" class="muted">{{ reference.heading_path.join(' / ') }}</p>
     <p class="muted">{{ chunkWhere(reference, 0) }}</p>
-    <p v-if="reference.document_version" class="muted">版本 {{ reference.document_version }}</p>
     <p class="snippet">{{ reference.snippet }}</p>
+    <details v-if="reference.document_version" class="reference-version">
+      <summary>版本信息</summary><p class="muted mono">{{ reference.document_version }}</p>
+    </details>
     <p v-if="referenceError" class="chat-error" role="alert">{{ referenceError }}</p>
     <div class="reference-actions">
       <a v-if="reference.source_url.startsWith('https://')" :href="reference.source_url"
@@ -274,30 +283,39 @@ async function download() {
 </template>
 
 <style scoped>
-.chat-layout { max-width: 1240px; margin: 0 auto; }
-.chat-layout.with-reference { display:grid; grid-template-columns:minmax(0, 1.8fr) minmax(280px, 1fr); align-items:start; gap:16px; }
-.chat { width: min(100%, 920px); margin: 0 auto; min-height: min(520px, calc(100dvh - 125px)); display: grid; grid-template-rows: auto 1fr auto; gap: 14px; }
+.chat-layout { max-width: 1260px; margin: 0 auto; }
+.chat-layout.with-reference { display:grid; grid-template-columns:minmax(0, 1.9fr) minmax(250px, 1fr); align-items:start; gap:16px; }
+.chat { width:min(100%, 980px); min-width:0; margin:auto; border-radius:16px; background:#fff; }
+.chat.has-turns { display:flex; flex-direction:column; min-height:340px; max-height:max(375px, calc(100dvh - 135px)); }
 .chat-actions, .reference-head { display:flex; align-items:center; gap:8px; }
-.examples { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:15px; }
+.examples { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:13px; }
+.examples .btn { height:auto; min-height:30px; white-space:normal; border-radius:8px; font-size:12px; color:#475467; background:#f8f9fc; border-color:#edf0f5; }
+.examples .btn:hover { border-color:#b8c2ff; color:var(--brand-ink); }
 .history { position:relative; }
 .history-menu { position:absolute; top:calc(100% + 5px); right:0; width:min(280px, 70vw); z-index:4; padding:6px; max-height:270px; overflow:auto; }
 .history-menu button { display:block; width:100%; text-align:left; padding:7px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:5px; }
 .history-menu button:hover, .history-menu button.active { background:var(--brand-weak); }
-.reference { padding:15px; overflow-wrap:anywhere; }
+.reference { padding:16px; border-radius:13px; overflow-wrap:anywhere; max-height:max(420px, calc(100dvh - 135px)); overflow:auto; }
+.reference-version { color:var(--ink-2); font-size:12px; }
+.reference-version summary { cursor:pointer; }
 .reference-head { justify-content:space-between; margin-bottom:9px; }
 .reference-head h2 { font-size:15px; }
 .reference-actions { margin-top:12px; }
-@media (max-width: 900px) { .chat-layout.with-reference { grid-template-columns:1fr; } }
-.chat-head { display: flex; align-items: center; min-height: 36px; justify-content: space-between; gap: 12px; }
-.chat-head h1 { font-size: 19px; font-weight: 650; }
-.welcome { display: grid; place-content: center; justify-items: center; text-align: center; padding: 36px 12px; min-height: 220px; }
-.welcome h2 { font-size: clamp(23px, 3.2vw, 34px); font-weight: 650; letter-spacing: -.035em; margin-bottom: 5px; }
+@media (max-width: 800px) { .chat-layout.with-reference { grid-template-columns:1fr; } }
+.chat-head { display:flex; align-items:center; min-height:60px; padding:12px 18px; border-bottom:1px solid var(--line); justify-content:space-between; gap:9px; }
+.chat-head h1 { font-size:16px; font-weight:660; }
+.welcome { display:grid; place-content:center; justify-items:center; text-align:center; padding:clamp(42px, 9vh, 79px) 12px 22px; }
+.welcome-mark { width:42px;height:42px;border-radius:13px;background:var(--brand-weak);color:var(--brand-ink);font-size:19px;margin-bottom:15px; }
+.welcome h2 { font-size:clamp(25px, 3.1vw, 34px); font-weight:680; letter-spacing:-.04em; margin-bottom:4px; }
 .welcome p { font-size: 14px; }
-.transcript { max-height: max(280px, calc(100dvh - 325px)); overflow-y: auto; overscroll-behavior: contain; padding: 6px 12px 10px 0; }
+.transcript { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:20px clamp(14px, 5vw, 80px); scrollbar-gutter:stable; }
+.turn { max-width:720px; margin-inline:auto; }
 .turn + .turn { margin-top: 28px; }
-.question { width: fit-content; max-width: 85%; margin-left: auto; background: var(--brand-weak); border-radius: 12px 12px 3px 12px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.question { width:fit-content; max-width:85%; margin-left:auto; background:var(--brand-weak); border-radius:13px 13px 4px 13px; padding:9px 13px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .reply { display: flex; gap: 12px; margin-top: 14px; min-width: 0; }
-.reply-body { min-width: 0; flex: 1; padding-top: 2px; }
+.reply-body { min-width:0; max-width:min(640px,100%); padding:10px 13px; border-radius:4px 12px 12px 12px; background:#f7f8fb; border:1px solid #eef0f4; }
+.no-evidence .reply-body { color:var(--ink-2); }
+.answer-heading { display:block; color:var(--ink); font-size:13px; margin-bottom:2px; }
 .answer { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; }
 .citation, .source-number { font-size: 11px; background: var(--brand-weak); color: var(--brand-ink); border-radius: 4px; padding: 0 5px; display: inline-flex; justify-content: center; align-items: center; }
 .citation { height: 18px; margin-inline: 2px; min-width: 18px; vertical-align: .1em; }
@@ -305,18 +323,21 @@ async function download() {
 .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .source { display: flex; align-items: center; min-width: 0; max-width: min(340px, 100%); gap: 6px; background: white; border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; font-size: 12px; }
 .source-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.composer { padding: 12px 12px 10px; box-shadow: 0 2px 10px #1d294a0b; }
-.composer:focus-within { border-color: #aab8ff; }
-.composer textarea { width: 100%; padding: 5px 6px; line-height: 1.55; border: 0; outline: 0; resize: vertical; min-height: 58px; max-height: 175px; background: transparent; }
+.chat-footer { width:100%; padding:0 clamp(12px,4vw,42px) 29px; }
+.has-turns .chat-footer { flex:none; padding-top:12px; padding-bottom:13px; border-top:1px solid var(--line); }
+.composer { max-width:720px; margin:0 auto; padding:9px; border:1px solid var(--line-2); border-radius:13px; background:#fff; box-shadow:0 2px 8px #1e293b08; }
+.composer:focus-within { border-color:#aab8ff; }
+.composer textarea { display:block; width:100%; padding:7px 5px; line-height:1.55; border:0; outline:0; resize:none; field-sizing:content; min-height:38px; max-height:145px; background:transparent; }
 .composer-tools { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
-.composer-tools select { max-width: min(72%, 300px); }
-.availability, .chat-error { margin: 0 3px; font-size: 13px; color: var(--muted); }
+.composer-tools select { width:auto; max-width:min(72%, 245px); height:30px; background-color:#f7f8fb; border-color:#edf0f5; font-size:12px; }
+.composer-tools .btn { height:32px; border-radius:8px; }
+.availability, .chat-error { margin:6px auto 0; max-width:720px; font-size:13px; color:var(--muted); }
 .chat-error { color: var(--red); }
 .snippet { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; margin: 12px 0; }
 @media (max-width: 540px) {
-  .chat { min-height: 0; }
-  .transcript { padding-right: 5px; }
+  .chat-head { min-height:50px; padding-inline:10px; }
   .reply { gap: 8px; }
-  .welcome { padding-block: 22px; min-height: 170px; }
+  .welcome { padding-top:34px; }
+  .chat.has-turns { min-height:320px; max-height:max(350px, calc(100dvh - 100px)); }
 }
 </style>
