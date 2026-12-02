@@ -9,7 +9,7 @@ export const router = createRouter({
     { path: "/query", name: "query", component: () => import("./views/MemberSearch.vue") },
     { path: "/kb/:libraryId?", name: "kb", component: () => import("./views/KBList.vue") },
     { path: "/kb/:libraryId/doc/:docId", name: "doc", component: () => import("./views/DocDetail.vue") },
-    { path: "/sources/:libraryId?", name: "sources", component: () => import("./views/Sources.vue") },
+    { path: "/sources/:libraryId?", redirect: to => ({ name: "kb", params: to.params, query: to.query }) },
     { path: "/members", redirect: { name: "members" } },
     { path: "/administrators", redirect: { name: "members" } },
     { path: "/tasks", redirect: { name: "tasks" } },

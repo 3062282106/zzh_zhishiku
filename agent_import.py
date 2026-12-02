@@ -188,7 +188,7 @@ def oauth_settings():
 
 def console_path(actor, source_library=None):
     if source_library is not None and actor.role == "admin":
-        return "/admin/sources/" + quote(source_library, safe="")
+        return "/admin/kb/" + quote(source_library, safe="")
     return "/admin/query" if actor.role == "member" else "/admin/operations/members"
 
 

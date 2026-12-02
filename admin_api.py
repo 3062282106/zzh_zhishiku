@@ -576,7 +576,7 @@ def router(hybrid):
     @control.get("/libraries/{library}/documents")
     def list_documents(library: str):
         with connect() as db:
-            return documents(db, library)
+            return documents(db, library, include_pending=True)
 
     @control.get("/libraries/{library}/sources")
     def sources(library: str):

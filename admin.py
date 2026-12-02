@@ -266,28 +266,47 @@ def libraries(db):
     return db.execute("SELECT id, name FROM knowledge_base WHERE owner_member_id IS NULL ORDER BY name").fetchall()
 
 
-def documents(db, library):
+def documents(db, library, *, include_pending=False):
     with db.cursor(row_factory=dict_row) as cur:
         return cur.execute("""
             SELECT d.document_id AS id, d.current_version, d.published, d.owner,
-                   v.title, v.created_at AS updated_at, v.chunk_count, v.version_count,
+                   COALESCE(v.title, f.title, s.title) AS title, v.created_at AS updated_at,
+                   COALESCE(v.chunk_count, 0) AS chunk_count, COALESCE(v.version_count, 0) AS version_count,
+                   CASE WHEN d.current_version <> '' THEN COALESCE(p.created_at, v.created_at) END AS live_updated_at,
+                   d.valid_from, d.valid_until,
+                   f.id AS file_job_id, f.status AS file_status, f.last_error AS file_error, f.auto_publish,
+                   f.publication_status, f.publication_error, f.publication_valid_from, f.publication_valid_until,
                    s.id AS source_id, COALESCE(s.provider, 'upload') AS source,
                    COALESCE(s.auto_sync, d.current_version <> '') AND s.provider='feishu' AS auto_sync,
                    s.checked_at AS source_checked_at, s.last_error AS source_error, s.sync_requested,
+                   s.source_url, s.user_imported,
                    """ + VISIBILITY_STATUS + """ AS visibility_status
             FROM source_document d
-            JOIN LATERAL (
+            JOIN knowledge_base k ON k.id = d.kb_id
+            LEFT JOIN LATERAL (
                 SELECT title, created_at, jsonb_array_length(chunks) AS chunk_count,
                        (SELECT count(*) FROM managed_version m2
                         WHERE m2.platform = d.platform AND m2.document_id = d.document_id) AS version_count
                 FROM managed_version
                 WHERE platform = d.platform AND document_id = d.document_id
-                ORDER BY (id::text = d.current_version) DESC, created_at DESC LIMIT 1
+                ORDER BY (id::text = d.current_version) DESC, created_at DESC, id DESC LIMIT 1
             ) v ON true
-            LEFT JOIN managed_source s ON s.document_id = d.document_id
+            LEFT JOIN managed_source s ON s.document_id = d.document_id AND s.library = d.kb_id
+            LEFT JOIN LATERAL (
+                SELECT id, title, status, last_error, auto_publish, publication_status, publication_error,
+                       publication_valid_from, publication_valid_until
+                FROM managed_file WHERE library = d.kb_id AND document_id = d.document_id
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            ) f ON %s
+            LEFT JOIN LATERAL (
+                SELECT max(created_at) AS created_at FROM managed_publish_event
+                WHERE document_id = d.document_id AND version_id::text = d.current_version
+            ) p ON d.current_version <> ''
             WHERE d.kb_id = %s AND d.platform = 'upload'
-            ORDER BY v.title, d.document_id
-        """, (library,)).fetchall()
+              AND ((%s AND k.owner_member_id IS NULL) OR (%s = false AND v.title IS NOT NULL))
+              AND (v.title IS NOT NULL OR f.id IS NOT NULL OR s.id IS NOT NULL)
+            ORDER BY COALESCE(v.title, f.title, s.title), d.document_id
+        """, (include_pending, library, include_pending, include_pending)).fetchall()
 
 
 def versions(db, document, hybrid):

@@ -5,7 +5,6 @@ import { api, enc } from "./api";
 export const store = reactive({
   libraries: [],
   docs: [],
-  sources: [],
   tasks: [],
   members: [],
   operationAdmins: [],
@@ -38,12 +37,6 @@ export async function loadDocs(libraryId) {
   if (libraryId) store.activeLibrary = libraryId;
   store.docs = libraryId ? await api("/libraries/" + enc(libraryId) + "/documents") : [];
   return store.docs;
-}
-
-export async function loadSources(libraryId) {
-  if (libraryId) store.activeLibrary = libraryId;
-  store.sources = libraryId ? await api("/libraries/" + enc(libraryId) + "/sources") : [];
-  return store.sources;
 }
 
 export async function loadTasks() {
@@ -90,7 +83,6 @@ export async function loadShell() {
 export function resetStore() {
   store.libraries = [];
   store.docs = [];
-  store.sources = [];
   store.tasks = [];
   store.members = [];
   store.operationAdmins = [];

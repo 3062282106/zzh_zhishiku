@@ -76,8 +76,9 @@ async function restore() {
 <template>
   <MenuButton :size="size">
     <template #default="{ close }">
-      <button @click="close(); $emit('open-doc')">打开文档</button>
-      <button @click="close(); $emit('history')">版本历史</button>
+      <button v-if="doc.version_count !== 0" @click="close(); $emit('open-doc')">打开文档</button>
+      <button v-if="doc.version_count !== 0" @click="close(); $emit('history')">版本历史</button>
+      <slot :close="close" />
       <button @click="close(); ownerOpen = true">指定负责人</button>
       <button v-if="doc.visibility_status === 'live' || doc.visibility_status === 'pending'"
               class="danger" @click="close(); unpublish()">立即下架</button>

@@ -13,11 +13,10 @@ import ToastHost from "./components/ToastHost.vue";
 const NAV = [
   { title: "知识管理", items: [
     { key: "kb", label: "知识库", to: "/kb" },
-    { key: "sources", label: "同步来源", to: "/sources" },
   ] },
 ];
 const TITLES = {
-  kb: "知识库", doc: "知识库", sources: "同步来源",
+  kb: "知识库", doc: "知识库",
 };
 
 const route = useRoute();
