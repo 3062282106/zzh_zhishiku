@@ -1,13 +1,43 @@
+<script>
+import { reactive, watch as watchSession } from "vue";
+import { auth, CHAT_HISTORY_KEY } from "../auth";
+
+function readHistory() {
+  try {
+    const saved = auth.token && JSON.parse(sessionStorage.getItem(CHAT_HISTORY_KEY) || "null");
+    if (saved && Array.isArray(saved.threads)) return saved;
+  } catch { /* storage unavailable */ }
+  return { active: "", threads: [] };
+}
+
+const conversations = reactive(readHistory());
+watchSession(() => auth.token, () => {
+  conversations.active = "";
+  conversations.threads = [];
+}, { flush: "sync" });
+watchSession(conversations, () => {
+  if (!auth.token) return;
+  try {
+    const threads = conversations.threads.map(thread => ({
+      ...thread, turns: thread.turns.filter(turn => turn.result).slice(-30),
+    })).filter(thread => thread.turns.length);
+    sessionStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify({ active: conversations.active, threads }));
+  } catch { /* storage unavailable */ }
+});
+</script>
+
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { downloadKnowledgeFile, enc, isKnowledgeFile, knowledgeApi } from "../api";
 import { chunkWhere, fmtDay } from "../format";
-import Drawer from "../components/Drawer.vue";
 
 const libraries = ref([]);
 const library = ref("");
 const question = ref("");
-const turns = ref([]);
+const current = computed(() => conversations.threads.find(thread => thread.id === conversations.active));
+const turns = computed(() => current.value?.turns || []);
+const historyOpen = ref(false);
+const examples = ["这个 SKU 可以参加哪些活动？", "售后申请需要满足什么条件？", "这项规则有哪些例外？"];
 const modelReady = ref(false);
 const initializing = ref(true);
 const busy = ref(false);
@@ -50,9 +80,17 @@ async function send() {
   const query = question.value.trim();
   if (!query || busy.value || !enabled.value) return;
   const scope = library.value || null;
+  if (!current.value) {
+    const id = crypto.randomUUID();
+    conversations.threads.unshift({ id, title: query, turns: [] });
+    conversations.threads.splice(30);
+    conversations.active = id;
+  }
+  const discussion = current.value.turns;
   const previous = turns.value.filter(turn => turn.library === scope && turn.result)
     .slice(-2).map(turn => turn.question);
-  const index = turns.value.push({ question: query, library: scope, result: null }) - 1;
+  const turn = reactive({ question: query, library: scope, result: null });
+  discussion.push(turn);
   answerRequest = new AbortController();
   const { signal } = answerRequest;
   busy.value = true;
@@ -61,16 +99,20 @@ async function send() {
   referenceError.value = "";
   followAnswer();
   try {
-    turns.value[index].result = await knowledgeApi("/chat", {
+    const response = await knowledgeApi("/chat", {
       method: "POST", signal, body: { question: query, library: scope, previous_questions: previous },
     });
+    if (!signal.aborted) turn.result = response;
   } catch (problem) {
     if (!signal.aborted) {
-      turns.value.pop();
       question.value = query;
       error.value = problem.message;
     }
   } finally {
+    if (!turn.result) {
+      const index = discussion.indexOf(turn);
+      if (index >= 0) discussion.splice(index, 1);
+    }
     busy.value = false;
     answerRequest = null;
     followAnswer();
@@ -84,10 +126,25 @@ function enter(event) {
 }
 
 function clear() {
-  turns.value = [];
+  conversations.active = "";
+  historyOpen.value = false;
+  reference.value = null;
   error.value = "";
   referenceError.value = "";
   question.value = "";
+  input.value?.focus();
+}
+
+function showThread(thread) {
+  clear();
+  conversations.active = thread.id;
+  const lastScope = thread.turns.at(-1)?.library;
+  library.value = libraries.value.some(item => item.id === lastScope) ? lastScope : "";
+  followAnswer();
+}
+
+function useExample(value) {
+  question.value = value;
   input.value?.focus();
 }
 
@@ -129,10 +186,21 @@ async function download() {
 </script>
 
 <template>
+  <div class="chat-layout" :class="{ 'with-reference': reference }">
   <div class="chat">
     <div class="chat-head">
       <h1>知识问答</h1>
-      <button v-if="turns.length" class="btn sm" :disabled="busy" @click="clear">＋ 新对话</button>
+      <div class="chat-actions">
+        <button class="btn sm" :disabled="busy || !turns.length" @click="clear">＋ 新对话</button>
+        <div v-if="conversations.threads.some(thread => thread.turns.length)" class="history">
+          <button class="btn sm" :disabled="busy" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">历史会话</button>
+          <div v-if="historyOpen" class="card history-menu">
+            <button v-for="thread in conversations.threads.filter(thread => thread.turns.length)" :key="thread.id"
+                    :class="{ active: thread.id === conversations.active }" :title="thread.title"
+                    @click="showThread(thread)">{{ thread.title }}</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <section v-if="turns.length" ref="transcript" class="transcript" aria-label="对话" aria-live="polite">
@@ -165,7 +233,10 @@ async function download() {
 
     <div v-else class="welcome">
       <h2>你想查什么？</h2>
-      <p class="muted">从你有权限的知识库找答案，并附上引用。</p>
+      <p class="muted">从已授权的资料里查答案。</p>
+      <div v-if="enabled" class="examples">
+        <button v-for="example in examples" :key="example" class="btn sm" @click="useExample(example)">{{ example }}</button>
+      </div>
     </div>
 
     <p v-if="error || referenceError" class="chat-error" role="alert">{{ error || referenceError }}</p>
@@ -185,23 +256,38 @@ async function download() {
     </p>
   </div>
 
-  <Drawer v-if="reference" :title="reference.title" :subtitle="reference.heading_path.join(' / ')"
-          :autofocus="false" @close="reference = null">
+  <aside v-if="reference" class="card reference" aria-label="原文引用">
+    <div class="reference-head"><h2>{{ reference.title }}</h2><button class="btn ghost sm" @click="reference = null">关闭</button></div>
+    <p v-if="reference.heading_path.length" class="muted">{{ reference.heading_path.join(' / ') }}</p>
     <p class="muted">{{ chunkWhere(reference, 0) }}</p>
     <p v-if="reference.document_version" class="muted">版本 {{ reference.document_version }}</p>
     <p class="snippet">{{ reference.snippet }}</p>
     <p v-if="referenceError" class="chat-error" role="alert">{{ referenceError }}</p>
-    <template #footer>
+    <div class="reference-actions">
       <a v-if="reference.source_url.startsWith('https://')" :href="reference.source_url"
          target="_blank" rel="noopener noreferrer" class="btn">打开原文 ↗</a>
       <button v-else-if="isKnowledgeFile(reference.source_url)" class="btn" :disabled="downloading"
               @click="download">下载原文</button>
-    </template>
-  </Drawer>
+    </div>
+  </aside>
+  </div>
 </template>
 
 <style scoped>
-.chat { width: min(100%, 820px); margin: 0 auto; min-height: min(590px, calc(100dvh - 170px)); display: grid; grid-template-rows: auto 1fr auto; align-content: stretch; gap: 14px; }
+.chat-layout { max-width: 1240px; margin: 0 auto; }
+.chat-layout.with-reference { display:grid; grid-template-columns:minmax(0, 1.8fr) minmax(280px, 1fr); align-items:start; gap:16px; }
+.chat { width: min(100%, 920px); margin: 0 auto; min-height: min(520px, calc(100dvh - 125px)); display: grid; grid-template-rows: auto 1fr auto; gap: 14px; }
+.chat-actions, .reference-head { display:flex; align-items:center; gap:8px; }
+.examples { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:15px; }
+.history { position:relative; }
+.history-menu { position:absolute; top:calc(100% + 5px); right:0; width:min(280px, 70vw); z-index:4; padding:6px; max-height:270px; overflow:auto; }
+.history-menu button { display:block; width:100%; text-align:left; padding:7px 8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:5px; }
+.history-menu button:hover, .history-menu button.active { background:var(--brand-weak); }
+.reference { padding:15px; overflow-wrap:anywhere; }
+.reference-head { justify-content:space-between; margin-bottom:9px; }
+.reference-head h2 { font-size:15px; }
+.reference-actions { margin-top:12px; }
+@media (max-width: 900px) { .chat-layout.with-reference { grid-template-columns:1fr; } }
 .chat-head { display: flex; align-items: center; min-height: 36px; justify-content: space-between; gap: 12px; }
 .chat-head h1 { font-size: 19px; font-weight: 650; }
 .welcome { display: grid; place-content: center; justify-items: center; text-align: center; padding: 36px 12px; min-height: 220px; }

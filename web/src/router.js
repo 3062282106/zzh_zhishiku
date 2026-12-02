@@ -5,7 +5,7 @@ import { createRouter, createWebHistory } from "vue-router";
 export const router = createRouter({
   history: createWebHistory("/admin/"),
   routes: [
-    { path: "/", redirect: "/chat" },
+    { path: "/", name: "home", component: { render: () => null } },
     { path: "/chat", name: "chat", component: () => import("./views/KnowledgeChat.vue") },
     { path: "/query", name: "query", component: () => import("./views/MemberSearch.vue") },
     { path: "/kb/:libraryId?", name: "kb", component: () => import("./views/KBList.vue") },

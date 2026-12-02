@@ -10,20 +10,9 @@ import Login from "./views/Login.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import ToastHost from "./components/ToastHost.vue";
 
-const NAV = [
-  { title: "知识管理", items: [
-    { key: "chat", label: "知识问答", to: "/chat" },
-    { key: "kb", label: "知识库", to: "/kb" },
-  ] },
-];
-const TITLES = {
-  chat: "知识问答", kb: "知识库", doc: "知识库",
-};
-
 const route = useRoute();
 const router = useRouter();
-const activeKey = computed(() => (route.name === "doc" ? "kb" : route.name));
-const title = computed(() => route.meta.operations ? "运维管理" : TITLES[route.name] || "知识库");
+const admin = computed(() => auth.me?.role === "admin");
 const view = ref(null);
 const checking = ref(false);
 const sessionError = ref("");
@@ -40,7 +29,7 @@ watch(
 
 watch([() => auth.me?.role, () => route.name], ([role, page]) => {
   if (role === "member" && page !== "query" && page !== "chat") router.replace({ name: "chat" });
-  if (role === "admin" && page === "query") router.replace({ name: "chat" });
+  if (role === "admin" && (page === "query" || page === "home")) router.replace({ name: "kb" });
 });
 
 const memberPersonal = computed(() => route.name === "query"
@@ -107,48 +96,32 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
     </div>
   </div>
 
-  <div v-else-if="auth.me.role === 'member' && (route.name === 'query' || route.name === 'chat')" class="member-page">
-    <header class="topbar">
-      <div class="member-brand"><span class="mark">知</span><b>知序 · 企业知识库</b></div>
-      <div class="member-account"><span>{{ auth.me.name }}</span><button class="btn link" @click="logout">退出登录</button></div>
-    </header>
-    <main class="member-main">
-      <nav class="member-nav" aria-label="知识库视图">
-        <router-link class="btn" :class="{ primary: route.name === 'chat' }" :to="{ name: 'chat' }">知识问答</router-link>
-        <router-link class="btn" :class="{ primary: route.name === 'query' && !memberPersonal }"
-                     :to="{ name: 'query', query: {} }">查询资料</router-link>
-        <router-link class="btn" :class="{ primary: memberPersonal }"
-                     :to="{ name: 'query', query: { personal: '1' } }">个人知识库</router-link>
-      </nav>
-      <router-view />
-    </main>
-  </div>
-
-  <div v-else-if="auth.me.role === 'admin' && route.name !== 'query'" class="app">
-    <aside class="side">
-      <div class="brand"><div class="mark">知</div><b>知序 · 企业知识库</b></div>
-      <nav class="nav" aria-label="后台导航">
-        <div v-for="group in NAV" :key="group.title" class="nav-group">
-          <div class="nav-title">{{ group.title }}</div>
-          <router-link v-for="item in group.items" :key="item.key" :to="item.to"
-                       :class="{ on: activeKey === item.key }"><span>{{ item.label }}</span></router-link>
+  <div v-else class="workspace-shell">
+    <header class="workspace-header">
+      <div class="workspace-bar">
+        <router-link class="workspace-brand" :to="{ name: admin ? 'kb' : 'chat' }">
+          <span class="mark">知</span><b>知序</b>
+        </router-link>
+        <nav class="workspace-nav" aria-label="主导航">
+          <router-link v-if="admin" :class="{ active: route.name === 'kb' || route.name === 'doc' }"
+                       :to="{ name: 'kb' }">知识管理</router-link>
+          <router-link :class="{ active: route.name === 'chat' }" :to="{ name: 'chat' }">知识问答</router-link>
+          <router-link v-if="admin" :class="{ active: route.meta.operations }" to="/operations">运维管理</router-link>
+          <template v-else>
+            <router-link :class="{ active: route.name === 'query' && !memberPersonal }"
+                         :to="{ name: 'query', query: {} }">查询资料</router-link>
+            <router-link :class="{ active: memberPersonal }"
+                         :to="{ name: 'query', query: { personal: '1' } }">个人知识库</router-link>
+          </template>
+        </nav>
+        <div class="workspace-account">
+          <span>{{ auth.me.name }}</span><button class="btn ghost sm" @click="logout">退出登录</button>
         </div>
-      </nav>
-      <div class="side-foot">
-        <router-link class="btn link" to="/operations" :class="{ 'operations-active': route.meta.operations }">运维管理</router-link>
-        <button class="btn link sign-out" @click="logout">退出登录</button>
       </div>
-    </aside>
-
-    <div class="main">
-      <header class="topbar">
-        <div class="crumb">{{ title }}</div>
-        <div class="org">管理后台</div>
-      </header>
-      <div ref="view" class="view" :class="{ 'chat-view': route.name === 'chat' }">
-        <router-view />
-      </div>
-    </div>
+    </header>
+    <main ref="view" class="workspace-content" :class="{ 'member-main': !admin && route.name === 'query' }">
+      <router-view v-if="(admin && route.name !== 'query') || (!admin && ['chat', 'query'].includes(route.name))" />
+    </main>
   </div>
 
   <ConfirmDialog />
@@ -156,14 +129,23 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 </template>
 
 <style scoped>
-.member-page { min-height: 100dvh; }
-.member-brand, .member-account { display: flex; align-items: center; gap: 10px; }
-.member-account { color: var(--muted); font-size: 13px; }
-.member-main { width: min(1000px, calc(100% - 32px)); margin: 24px auto; }
-.member-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.chat-view { padding-bottom: 24px; }
-@media (max-width: 550px) {
-  .member-page .topbar { padding: 0 14px; }
-  .member-account span { display: none; }
+.workspace-shell { height: 100dvh; display: flex; flex-direction: column; background: #f5f6f8; }
+.workspace-header { background: #fff; border-bottom: 1px solid var(--line); flex: none; }
+.workspace-bar { max-width: 1480px; min-height: 58px; padding: 0 30px; margin: auto; display: flex; align-items: center; gap: 28px; }
+.workspace-brand, .workspace-account { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.workspace-brand { font-size: 16px; color: var(--ink); }
+.workspace-brand .mark { width: 29px; height: 29px; }
+.workspace-nav { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
+.workspace-nav a { padding: 7px 11px; border-radius: 6px; color: var(--ink-2); white-space: nowrap; font-weight: 500; }
+.workspace-nav a:hover { background: var(--bg); }
+.workspace-nav a.active { background: var(--brand-weak); color: var(--brand-ink); font-weight: 650; }
+.workspace-account { margin-left: auto; color: var(--ink-2); }
+.workspace-content { flex: 1; min-height: 0; overflow: auto; width: 100%; padding: 24px max(20px, calc((100% - 1380px) / 2)) 28px; }
+.member-main { max-width: 1050px; margin: 0 auto; padding-inline: 20px; }
+@media (max-width: 640px) {
+  .workspace-bar { gap: 9px; padding: 0 12px; }
+  .workspace-nav a { padding-inline: 7px; font-size: 12px; }
+  .workspace-account span { display: none; }
+  .workspace-content { padding: 16px 12px; }
 }
 </style>

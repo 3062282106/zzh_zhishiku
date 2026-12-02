@@ -267,6 +267,33 @@ def libraries(db):
     return db.execute("SELECT id, name FROM knowledge_base WHERE owner_member_id IS NULL ORDER BY name").fetchall()
 
 
+def library_workspace(db):
+    counters, issues = [], []
+    for key, name in libraries(db):
+        rows = documents(db, key, include_pending=True)
+        failed = 0
+        for row in rows:
+            if row["source_error"] and not row["sync_requested"]:
+                kind, message = "同步失败", row["source_error"]
+            elif row["file_status"] == "failed":
+                kind, message = "解析失败", row["file_error"]
+            elif row["publication_status"] == "failed":
+                kind, message = "发布失败", row["publication_error"]
+            else:
+                continue
+            failed += 1
+            issues.append({"library": key, "library_name": name, "document": row["id"], "title": row["title"],
+                           "kind": kind, "message": message, "active": row["visibility_status"] == "live",
+                           "model_error": bool(re.search(r"百炼|DashScope|DeepSeek", message or "", re.I))})
+        count = db.execute("""
+            SELECT count(*) FROM source_document d WHERE d.kb_id=%s AND d.current_version <> ''
+        """ + PUBLISHED_AND_VALID, (key,)).fetchone()[0]
+        updates = [row["live_updated_at"] for row in rows if row["live_updated_at"]]
+        counters.append({"id": key, "name": name, "live": count, "failed": failed,
+                         "updated_at": max(updates, default=None)})
+    return {"libraries": counters, "issues": issues[:30], "issue_count": len(issues)}
+
+
 def documents(db, library, *, include_pending=False):
     with db.cursor(row_factory=dict_row) as cur:
         return cur.execute("""

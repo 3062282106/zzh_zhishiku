@@ -2,7 +2,6 @@
 import { computed, onUnmounted, ref } from "vue";
 import { api, enc } from "../api";
 import { chunkWhere, SOURCE } from "../format";
-import Drawer from "../components/Drawer.vue";
 import EmptyState from "../components/EmptyState.vue";
 import StatusPill from "../components/StatusPill.vue";
 
@@ -70,8 +69,15 @@ function formatScore(score) {
 
   <p v-if="error" class="test-error" role="alert">{{ error }}</p>
   <p v-else-if="busy" class="muted test-progress" role="status">正在对比四组检索结果…</p>
+  <div v-else-if="!result" class="card test-intro">
+    <b>检索对照</b>
+    <p class="muted">输入一个问题，查看各阶段的命中片段、排名和耗时。</p>
+    <div class="ranks"><span v-for="label in labels" :key="label">{{ label }}</span></div>
+  </div>
   <div v-else-if="result" class="card stage-panel">
-    <EmptyState v-if="!result.has_chunks" title="当前知识库没有已生效的片段" />
+    <EmptyState v-if="!result.has_chunks" title="当前知识库没有已生效的片段">
+      <router-link class="btn" :to="{ name: 'kb', params: { libraryId }, query: {} }">查看文档</router-link>
+    </EmptyState>
     <template v-else>
       <nav class="stages" aria-label="检索方式">
         <button v-for="(label, key) in labels" :key="key" type="button" class="stage-button"
@@ -85,6 +91,8 @@ function formatScore(score) {
           </span>
         </button>
       </nav>
+      <div class="test-results" :class="{ 'with-detail': selected }">
+      <section>
       <p v-if="stage.detail" class="stage-message" :class="{ warning: stage.state !== 'skipped' }" role="status">
         {{ detail(stage.detail) }}
         <template v-if="active === 'rerank' && stage.state === 'degraded'"> 当前显示混合检索的排序。</template>
@@ -96,7 +104,8 @@ function formatScore(score) {
           <span class="rank" aria-hidden="true">{{ index + 1 }}</span>
           <article>
             <div class="hit-title">
-              <button type="button" class="btn link" @click="selected = hit">{{ hit.title }}</button>
+              <button type="button" class="btn link" :aria-pressed="selected?.chunk_id === hit.chunk_id"
+                      @click="selected = hit">{{ hit.title }}</button>
               <span v-if="hit.score != null" class="score">{{ scoreLabels[active] }} {{ formatScore(hit.score) }}</span>
             </div>
             <p class="muted location">{{ hit.heading_path.join(" / ") || chunkWhere(hit) }}</p>
@@ -104,11 +113,10 @@ function formatScore(score) {
           </article>
         </li>
       </ol>
-    </template>
-  </div>
-
-  <Drawer v-if="selected" :title="selected.title" :subtitle="selected.heading_path.join(' / ')"
-          :autofocus="false" @close="selected = null">
+      </section>
+  <aside v-if="selected" class="result-detail" aria-label="片段详情">
+    <div class="detail-heading"><h3>{{ selected.title }}</h3><button class="btn ghost sm" @click="selected = null">关闭</button></div>
+    <p v-if="selected.heading_path.length" class="muted">{{ selected.heading_path.join(' / ') }}</p>
     <dl class="reference-meta">
       <dt>来源</dt><dd>{{ SOURCE[selected.platform] || selected.platform }}</dd>
       <dt>原文位置</dt><dd>{{ chunkWhere(selected) }}</dd>
@@ -117,13 +125,16 @@ function formatScore(score) {
       <dd class="ranks"><span v-for="[label, rank] in rankings" :key="label">{{ label }} {{ rank || '—' }}</span></dd>
     </dl>
     <p class="reference-text">{{ selected.text }}</p>
-    <template #footer>
+    <div class="detail-actions">
       <router-link v-if="selected.document_id" class="btn" :to="{ name: 'doc',
                     params: { libraryId, docId: selected.document_id }, query: { v: selected.version } }">查看文档版本</router-link>
       <a v-if="selected.source_url.startsWith('https://')" class="btn primary" :href="selected.source_url"
          target="_blank" rel="noopener noreferrer">打开原文 ↗</a>
+    </div>
+  </aside>
+      </div>
     </template>
-  </Drawer>
+  </div>
 </template>
 
 <style scoped>
@@ -135,6 +146,17 @@ function formatScore(score) {
 .test-progress, .test-error { margin: 16px 0; }
 .test-error { color: var(--red); }
 .stage-panel { margin-top: 14px; }
+.test-intro { margin-top:14px; padding:16px; display:grid; gap:8px; }
+.test-results.with-detail { display:grid; grid-template-columns:minmax(0, 1.55fr) minmax(270px, 1fr); align-items:start; }
+.result-detail { padding:14px 16px; border-left:1px solid var(--line); overflow-wrap:anywhere; }
+.detail-heading { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+.detail-heading h3 { font-size:15px; }
+.result-detail .reference-meta { margin-top:10px; }
+.detail-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:12px; }
+@media (max-width: 900px) {
+  .test-results.with-detail { grid-template-columns:1fr; }
+  .result-detail { border-left:0; border-top:1px solid var(--line); }
+}
 .stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
 .stage-button { display: grid; gap: 5px; padding: 13px 16px 11px; min-width: 0; border-bottom: 2px solid transparent; text-align: left; }
 .stage-button + .stage-button { border-left: 1px solid var(--line); }

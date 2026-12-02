@@ -19,6 +19,13 @@ const libraryId = computed(() => route.params.libraryId || "");
 const library = computed(() => libraryById(libraryId.value));
 const testing = computed(() => !!libraryId.value && route.query.tab === "retrieval");
 const docs = ref([]);
+const workspace = ref(null);
+const libraryStats = computed(() => Object.fromEntries((workspace.value?.libraries || []).map(row => [row.id, row])));
+const workspaceError = ref("");
+const selectedId = ref("");
+const selectedDoc = computed(() => docs.value.find(doc => doc.id === selectedId.value));
+const preview = ref(null);
+const previewState = ref("");
 const loading = ref(false);
 const loadError = ref("");
 const filters = ref({ q: "", source: "", status: "" });
@@ -36,6 +43,39 @@ const busyId = ref("");
 const labels = { ...VISIBILITY, running: "处理中", failed: "入库失败", update_failed: "可检索 · 更新失败" };
 let request;
 let timer;
+let overviewRequest;
+
+async function refreshWorkspace() {
+  overviewRequest?.abort();
+  const controller = new AbortController();
+  overviewRequest = controller;
+  try {
+    workspace.value = await api("/library-workspace", { signal: controller.signal });
+    workspaceError.value = "";
+  } catch (error) {
+    if (!controller.signal.aborted) workspaceError.value = error.message;
+  }
+}
+
+watch([selectedId, () => selectedDoc.value?.current_version], async ([id, current], _, cleanup) => {
+  preview.value = null;
+  previewState.value = "";
+  if (!id || !selectedDoc.value?.version_count) return;
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  previewState.value = "正在读取片段…";
+  try {
+    const version = current || (await api("/documents/" + enc(id) + "/versions", { signal: controller.signal }))[0]?.id;
+    if (!version) return;
+    const data = await api("/documents/" + enc(id) + "/versions/" + enc(version), { signal: controller.signal });
+    if (!controller.signal.aborted) {
+      preview.value = data;
+      previewState.value = "";
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) previewState.value = error.message;
+  }
+});
 
 function failure(doc) {
   if (doc.sync_requested) return "";
@@ -109,14 +149,25 @@ watch(libraryId, id => {
   loading.value = false;
   loadError.value = "";
   docs.value = [];
+  selectedId.value = "";
   sourceDocumentId.value = "";
   resetFilters();
   if (id) {
     store.activeLibrary = id;
     if (!testing.value) refreshDocs();
-  }
+  } else refreshWorkspace();
 }, { immediate: true });
 watch(testing, value => { if (!value && !request) refreshDocs(); });
+watch([docs, () => route.query.document], ([items, focus]) => {
+  if (typeof focus !== "string" || selectedId.value === focus) return;
+  if (!items.some(doc => doc.id === focus)) return;
+  resetFilters();
+  selectedId.value = focus;
+  pageNo.value = Math.floor(rows.value.findIndex(doc => doc.id === focus) / pageSize) + 1;
+  const query = { ...route.query };
+  delete query.document;
+  router.replace({ query });
+});
 
 onMounted(() => {
   const { feishu, feishu_code: code, ...query } = route.query;
@@ -137,11 +188,14 @@ onMounted(() => {
     router.replace({ query });
   }
   timer = window.setInterval(() => {
-    if (!document.hidden && !busyId.value && !testing.value) refreshDocs({ background: true });
+    if (document.hidden || busyId.value || testing.value) return;
+    if (libraryId.value) refreshDocs({ background: true });
+    else refreshWorkspace();
   }, 10000);
 });
 onUnmounted(() => {
   request?.abort();
+  overviewRequest?.abort();
   window.clearInterval(timer);
 });
 
@@ -275,22 +329,45 @@ async function createLibrary() {
                    :class="{ on: testing }" :aria-current="testing ? 'page' : null">检索测试</router-link>
     </nav>
 
-    <div v-if="!libraryId" class="card">
+    <div v-if="!libraryId" class="overview">
+      <section class="card overview-panel">
+      <div class="panel-heading"><h2>企业知识库</h2><span class="muted">{{ store.libraries.length }} 个</span></div>
       <EmptyState v-if="!store.libraries.length" title="还没有知识库" />
       <table v-else class="library-table">
-        <thead><tr><th>知识库名称</th><th></th></tr></thead>
+        <thead><tr><th>知识库名称</th><th>生效文档</th><th>待处理</th><th>最近发布</th></tr></thead>
         <tbody>
           <tr v-for="item in store.libraries" :key="item.id">
             <td><router-link class="library-name" :to="{ name: 'kb', params: { libraryId: item.id } }">{{ item.name }}</router-link></td>
-            <td class="right"><router-link class="btn sm" :to="{ name: 'kb', params: { libraryId: item.id } }">查看文档</router-link></td>
+            <td>{{ libraryStats[item.id]?.live ?? '—' }}</td>
+            <td :class="{ 'issue-count': libraryStats[item.id]?.failed }">{{ libraryStats[item.id]?.failed ?? '—' }}</td>
+            <td class="muted">{{ fmtTime(libraryStats[item.id]?.updated_at) }}</td>
           </tr>
         </tbody>
       </table>
+      </section>
+      <section class="card overview-panel">
+        <div class="panel-heading"><h2>待处理</h2><span v-if="workspace" class="muted">{{ workspace.issue_count }} 项</span></div>
+        <p v-if="workspaceError" class="issue-empty" role="alert">{{ workspaceError }}</p>
+        <p v-else-if="!workspace || !workspace.issues.length" class="issue-empty muted">
+          {{ workspace ? '暂无需要处理的文档' : '正在加载…' }}
+        </p>
+        <ul v-else class="issues">
+          <li v-for="item in workspace.issues" :key="item.document">
+            <router-link :to="{ name: 'kb', params: { libraryId: item.library }, query: { document: item.document } }">
+              <span class="issue-title"><b>{{ item.title }}</b><StatusPill status="failed" :label="item.kind" /></span>
+              <span class="muted">{{ item.library_name }}<template v-if="item.model_error"> · 模型调用异常</template><template v-if="item.active"> · 已发布版本可检索</template></span>
+              <p v-if="item.message" class="issue-message">{{ item.message }}</p>
+            </router-link>
+          </li>
+        </ul>
+        <div class="panel-footer"><router-link class="btn link" :to="{ name: 'tasks' }">查看处理任务</router-link></div>
+      </section>
     </div>
 
     <LibraryRetrievalTest v-else-if="testing" :key="libraryId" :library-id="libraryId" />
 
-    <div v-else class="card document-list">
+    <div v-else class="document-layout" :class="{ 'with-preview': selectedDoc }">
+    <div class="card document-list">
       <div class="filters">
         <input v-model="filters.q" class="search" type="search" aria-label="搜索文档" placeholder="搜索文档标题" @input="pageNo = 1">
         <select v-model="filters.source" aria-label="来源" @change="pageNo = 1">
@@ -318,8 +395,7 @@ async function createLibrary() {
             <tbody>
               <tr v-for="doc in slice" :key="doc.id">
                 <td>
-                  <button v-if="doc.version_count || doc.source_id" class="doc-link" @click="open(doc)">{{ doc.title }}</button>
-                  <span v-else>{{ doc.title }}</span>
+                  <button class="doc-link" :aria-pressed="selectedId === doc.id" @click="selectedId = doc.id">{{ doc.title }}</button>
                   <small v-if="doc.owner" class="muted owner">{{ doc.owner }}</small>
                 </td>
                 <td class="muted source-cell">{{ sourceLabel(doc) }}</td>
@@ -353,6 +429,28 @@ async function createLibrary() {
           </div>
         </div>
       </template>
+    </div>
+    <aside v-if="selectedDoc" class="card doc-preview">
+      <div class="panel-heading"><h2>{{ selectedDoc.title }}</h2><button class="btn ghost sm" @click="selectedId = ''">关闭</button></div>
+      <div class="preview-body">
+        <p class="muted">{{ sourceLabel(selectedDoc) }} · {{ labels[status(selectedDoc)] }}</p>
+        <p v-if="failure(selectedDoc)" class="doc-error" role="status">{{ failure(selectedDoc) }}</p>
+        <p v-if="previewState" class="muted" role="status">{{ previewState }}</p>
+        <template v-else-if="preview">
+          <p class="muted">{{ preview.chunks.length }} 个分块</p>
+          <article v-for="(part, index) in preview.chunks.slice(0, 3)" :key="part.chunk_id || index" class="preview-chunk">
+            <b>{{ part.heading_path?.join(' / ') || '片段 ' + (index + 1) }}</b>
+            <p>{{ part.text }}</p>
+          </article>
+        </template>
+        <p v-else class="muted">处理完成后可预览分块。</p>
+        <div class="row-actions">
+          <button v-if="canRetry(selectedDoc)" class="btn sm" :disabled="!!busyId" @click="retry(selectedDoc)">重试</button>
+          <button v-if="selectedDoc.source_id" class="btn sm" @click="sourceDocumentId = selectedDoc.id">同步设置</button>
+          <button v-if="selectedDoc.version_count" class="btn sm primary" @click="open(selectedDoc)">打开完整文档</button>
+        </div>
+      </div>
+    </aside>
     </div>
   </div>
 
@@ -413,4 +511,22 @@ async function createLibrary() {
 .source-facts { display: grid; grid-template-columns: max-content 1fr; gap: 12px 24px; }
 .source-facts dt { color: var(--muted); }
 .source-facts dd { margin: 0; }
+.overview, .document-layout.with-preview { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); align-items: start; gap: 16px; }
+.overview-panel, .document-list, .doc-preview { min-width: 0; }
+.panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); }
+.panel-heading h2 { font-size:15px; overflow-wrap:anywhere; }
+.panel-heading .muted, .issue-empty { font-size:13px; }
+.issues { list-style:none; padding:0; margin:0; max-height:450px; overflow:auto; }
+.issues a { display:block; padding:11px 16px; color:var(--ink); }
+.issues a:hover { background:var(--bg); }
+.issues li + li, .panel-footer { border-top:1px solid var(--line); }
+.issue-title { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+.issue-message, .issue-empty, .issue-title b { overflow-wrap:anywhere; }
+.issue-message { font-size:12px; color:var(--ink-2); margin-top:4px; }
+.issue-count { color:var(--red); font-weight:600; }
+.issue-empty, .panel-footer, .preview-body { padding:14px 16px; }
+.preview-body { display:grid; gap:10px; }
+.preview-chunk { border-top:1px solid var(--line); padding-top:10px; }
+.preview-chunk p { white-space:pre-wrap; overflow-wrap:anywhere; max-height:130px; overflow:auto; margin-top:4px; }
+@media (max-width: 960px) { .overview, .document-layout.with-preview { grid-template-columns:1fr; } }
 </style>

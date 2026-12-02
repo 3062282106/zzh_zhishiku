@@ -18,7 +18,7 @@ from access import (MEMBER_LIBRARIES_FROM, MEMBER_LIBRARY_ACCESS, PUBLISHED_AND_
                     is_member_web_token, member_web_identity, reader_digest, reader_id, reader_visibility, token_hash,
                     web_admin_id)
 from admin import (ManagementError, WebLoginError, access_contact_url, activate, admin_directory, audit_feed,
-                   compare_library_retrieval,
+                   compare_library_retrieval, library_workspace,
                    close_session, create_admin, create_member, delete_document, documents, issue_member_web_setup, libraries,
                    member_directory, migrate, open_member_web_session, open_session, preview,
                    probe, reset_member_token, resolve_session, retrieval_feed, set_admin_password, set_admin_state,
@@ -580,6 +580,12 @@ def router(hybrid):
                   SET revoked_at=excluded.revoked_at, expires_at=excluded.expires_at, updated_at=now()
             """, (payload.member, library, payload.expires_at, payload.enabled))
         return {"saved": True}
+
+    @control.get("/library-workspace")
+    def get_library_workspace(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with connect() as db:
+            return library_workspace(db)
 
     @control.get("/libraries/{library}/documents")
     def list_documents(library: str):
