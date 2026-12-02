@@ -93,10 +93,12 @@ function clear() {
 
 function answerParts(result) {
   if (result.status !== "answer") return [{ text: result.answer }];
-  return result.answer.split(/(\[\d{1,2}\])/g).map(text => ({
-    text, source: /^\[\d{1,2}\]$/.test(text)
-      ? result.sources.find(item => item.number === Number(text.slice(1, -1))) : null,
-  }));
+  return result.answer.split(/(\[\d{1,2}\]|\*\*[^*\n\[]+\*\*)/g).map(text => {
+    const bold = /^\*\*[^*\n\[]+\*\*$/.test(text);
+    const source = /^\[\d{1,2}\]$/.test(text)
+      ? result.sources.find(item => item.number === Number(text.slice(1, -1))) : null;
+    return { text: bold ? text.slice(2, -2) : text, bold, source };
+  });
 }
 
 async function openSource(source) {
@@ -145,6 +147,7 @@ async function download() {
                 <template v-for="(part, at) in answerParts(turn.result)" :key="at">
                   <button v-if="part.source" type="button" class="citation" :aria-label="'查看引用 ' + part.source.number"
                           :disabled="opening" @click="openSource(part.source)">{{ part.source.number }}</button>
+                  <strong v-else-if="part.bold">{{ part.text }}</strong>
                   <span v-else>{{ part.text }}</span>
                 </template>
               </div>
