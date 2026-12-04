@@ -1,0 +1,1 @@
+import{s as t,c as s,b as n,t as a,d as r,X as c}from"./index-1jqsa6IV.js";const l={class:"empty"},i={key:0},u={__name:"EmptyState",props:{title:{type:String,required:!0},note:{type:String,default:""}},setup(e){return(o,d)=>(t(),s("div",l,[n("b",null,a(e.title),1),e.note?(t(),s("p",i,a(e.note),1)):r("",!0),c(o.$slots,"default")]))}};export{u as _};

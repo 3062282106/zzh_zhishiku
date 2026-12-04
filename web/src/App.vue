@@ -9,6 +9,7 @@ import { closeTopLayer } from "./layer";
 import Login from "./views/Login.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
 import ToastHost from "./components/ToastHost.vue";
+import BrandMark from "./components/BrandMark.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -100,7 +101,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
     <header class="workspace-header">
       <div class="workspace-bar">
         <router-link class="workspace-brand" :to="{ name: admin ? 'kb' : 'chat' }">
-          <span class="mark">知</span><b>知序</b>
+          <BrandMark :size="29" /><b>知序</b>
         </router-link>
         <nav class="workspace-nav" aria-label="主导航">
           <router-link v-if="admin" :class="{ active: route.name === 'kb' || route.name === 'doc' }"
@@ -134,7 +135,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 .workspace-bar { max-width: 1376px; min-height: 62px; padding: 0 clamp(20px, 4vw, 48px); margin: auto; display: flex; align-items: center; gap: 26px; }
 .workspace-brand, .workspace-account { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .workspace-brand { font-size: 16px; color: var(--ink); }
-.workspace-brand .mark { width: 29px; height: 29px; }
 .workspace-nav { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
 .workspace-nav a { padding: 7px 12px; border-radius: 8px; color: var(--ink-2); white-space: nowrap; font-weight: 500; }
 .workspace-nav a:hover { background: var(--bg); }

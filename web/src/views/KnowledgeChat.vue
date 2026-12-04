@@ -30,6 +30,7 @@ watchSession(conversations, () => {
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { downloadKnowledgeFile, enc, isKnowledgeFile, knowledgeApi } from "../api";
 import { chunkWhere, fmtDay } from "../format";
+import BrandMark from "../components/BrandMark.vue";
 
 const libraries = ref([]);
 const library = ref("");
@@ -210,7 +211,7 @@ async function download() {
       <article v-for="(turn, index) in turns" :key="index" class="turn">
         <p class="question">{{ turn.question }}</p>
         <div class="reply" :class="{ 'no-evidence': turn.result?.status === 'insufficient_evidence' }">
-          <span class="mark" aria-hidden="true">知</span>
+          <BrandMark />
           <div class="reply-body">
             <p v-if="!turn.result" class="muted" role="status">正在查找资料并回答…</p>
             <template v-else>
@@ -236,7 +237,7 @@ async function download() {
     </section>
 
     <div v-else class="welcome">
-      <span class="mark welcome-mark" aria-hidden="true">知</span>
+      <BrandMark class="welcome-mark" :size="42" />
       <h2>今天想查什么？</h2>
       <p class="muted">向已授权的知识库提问，答案可查看来源。</p>
     </div>
@@ -305,7 +306,7 @@ async function download() {
 .chat-head { display:flex; align-items:center; min-height:60px; padding:12px 18px; border-bottom:1px solid var(--line); justify-content:space-between; gap:9px; }
 .chat-head h1 { font-size:16px; font-weight:660; }
 .welcome { display:grid; place-content:center; justify-items:center; text-align:center; padding:clamp(42px, 9vh, 79px) 12px 22px; }
-.welcome-mark { width:42px;height:42px;border-radius:13px;background:var(--brand-weak);color:var(--brand-ink);font-size:19px;margin-bottom:15px; }
+.welcome-mark { margin-bottom:15px; }
 .welcome h2 { font-size:clamp(25px, 3.1vw, 34px); font-weight:680; letter-spacing:-.04em; margin-bottom:4px; }
 .welcome p { font-size: 14px; }
 .transcript { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:20px clamp(14px, 5vw, 80px); scrollbar-gutter:stable; }

@@ -3,6 +3,7 @@ import { ref, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { sessionApi } from "../api";
 import { setToken } from "../auth";
+import BrandMark from "../components/BrandMark.vue";
 
 const emit = defineEmits(["connected"]);
 const username = ref("");
@@ -64,7 +65,7 @@ onMounted(() => {
   <div class="login">
     <div class="box">
       <div style="display:flex;align-items:center;gap:10px">
-        <div class="mark">知</div><b style="font-size:14px">知序 · 企业知识库</b>
+        <BrandMark /><b style="font-size:14px">知序 · 企业知识库</b>
       </div>
       <h1>{{ settingPassword ? "设置知识库密码" : "登录知识库" }}</h1>
       <form style="display:grid;gap:10px" @submit.prevent="submit">
